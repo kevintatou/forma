@@ -1,0 +1,6 @@
+schema: spec-driven
+context: |
+  Forma is a code-first identity engineering framework in research and specification.
+  See docs/constitution.md and docs/capability-map.md.
+  Reuse before reinvention; no mandatory DSL or cloud platform.
+  Distinguish approved specifications from implemented and verified capabilities.

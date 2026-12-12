@@ -1,0 +1,99 @@
+## ADDED Requirements
+
+### Requirement: Product identity
+Forma SHALL provide a framework for developing complete identity applications using conventional software engineering practices.
+
+#### Scenario: Application ownership
+- **WHEN** a developer creates a Forma application
+- **THEN** the application is owned by the developer and can be versioned, built and deployed independently
+
+### Requirement: Enterprise capability
+Forma SHALL accommodate enterprise identity requirements without requiring all enterprise capabilities in its initial release.
+
+#### Scenario: Incremental delivery
+- **WHEN** a capability is outside the current release scope
+- **THEN** its status and limitations are documented without claiming implementation
+
+### Requirement: Code-first development
+Business behaviour SHALL be expressible in ordinary programming languages. Configuration SHALL primarily describe settings and environment-specific values.
+
+#### Scenario: Conditional authentication
+- **WHEN** a developer implements a conditional authentication requirement
+- **THEN** the requirement can be implemented in conventional code without a mandatory proprietary DSL
+
+### Requirement: Explicit composition
+Application-specific behaviour SHALL be composed through explicit, typed contracts. Interception MAY be used internally where necessary but SHALL NOT be the primary application development model.
+
+#### Scenario: Custom token enrichment
+- **WHEN** a developer adds a claims enrichment component
+- **THEN** its registration, dependencies and applicable execution stage are explicit
+
+### Requirement: Open standards
+Supported identity protocols SHALL conform to their declared standards and security profiles. Nonstandard extensions SHALL be explicitly documented.
+
+#### Scenario: Protocol verification
+- **WHEN** a release claims support for a protocol profile
+- **THEN** applicable conformance evidence is available
+
+### Requirement: Developer experience
+Forma SHALL treat development, debugging, testing and maintenance workflows as first-class product capabilities with measurable acceptance criteria.
+
+#### Scenario: DX regression
+- **WHEN** a release changes a developer workflow
+- **THEN** the applicable benchmark is rerun and material regressions are reviewed
+
+### Requirement: Evidence-driven architecture
+Architecture decisions SHALL evaluate existing implementations before introducing replacement components.
+
+#### Scenario: New engine proposal
+- **WHEN** a contributor proposes a new protocol engine
+- **THEN** the proposal documents reuse alternatives, evidence, security risks and justification
+
+### Requirement: Language strategy
+Forma SHALL prioritize one high-quality SDK initially and evaluate additional languages through demonstrated compatibility and developer experience.
+
+#### Scenario: Additional SDK
+- **WHEN** a new programming language is proposed
+- **THEN** its tooling, contract compatibility and operational implications are evaluated
+
+### Requirement: Infrastructure independence
+Forma SHALL avoid mandatory coupling to a particular cloud provider or Kubernetes. Application business logic SHALL remain independent of supported hosting environments.
+
+#### Scenario: Hosting migration
+- **WHEN** an application moves between supported infrastructure environments
+- **THEN** hosting changes do not require changes to its business logic
+
+### Requirement: Security invariants
+Forma SHALL preserve mandatory protocol and security invariants independently of application extensions. Security-sensitive failures SHALL fail safely.
+
+#### Scenario: Invalid extension output
+- **WHEN** an extension attempts to violate a mandatory security invariant
+- **THEN** the operation is rejected without issuing an invalid token or granting unauthorized access
+
+### Requirement: Open-source licensing
+Forma-owned project code SHALL be licensed under Apache License 2.0. Third-party dependencies SHALL be reviewed for licensing compatibility.
+
+#### Scenario: New dependency
+- **WHEN** a contributor introduces an incompatible dependency
+- **THEN** the dependency is rejected or replaced
+
+### Requirement: Community governance
+Forma SHALL pursue transparent, community-oriented development without requiring commercialization. Sponsorship and commercial support MAY be considered without compromising the open-source core.
+
+#### Scenario: Governance decision
+- **WHEN** a material project direction changes
+- **THEN** the rationale and decision are documented for contributors
+
+### Requirement: Optional AI assistance
+Forma MAY support optional development assistance such as scaffolding, test generation or sanitized diagnostic explanations. No specific AI feature is committed. AI SHALL NOT be required to execute identity applications or determine authentication and authorization outcomes.
+
+#### Scenario: Offline execution
+- **WHEN** an AI service is unavailable
+- **THEN** normal identity operations continue independently of that service
+
+### Requirement: Honest capability reporting
+Forma SHALL distinguish proposed, implemented, verified and released capabilities. Benchmark results SHALL be reproducible and SHALL NOT be fabricated.
+
+#### Scenario: Unverified performance
+- **WHEN** a performance target has not been measured
+- **THEN** it is presented as a target rather than an achieved result
