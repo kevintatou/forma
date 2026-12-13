@@ -1,6 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Application ownership
+<!-- requirement-id: FOR-02-001 -->
 A Forma application SHALL be a developer-owned software project with an application-controlled entry point, using Forma as a framework.
 
 #### Scenario: Application ownership
@@ -8,6 +9,7 @@ A Forma application SHALL be a developer-owned software project with an applicat
 - **THEN** its source, build lifecycle and application composition remain under developer control
 
 ### Requirement: Explicit composition
+<!-- requirement-id: FOR-02-002 -->
 Forma SHALL support explicit, typed registration and composition of application components.
 
 #### Scenario: Explicit composition
@@ -15,6 +17,7 @@ Forma SHALL support explicit, typed registration and composition of application 
 - **THEN** its role, dependencies and applicable execution stage are identifiable
 
 ### Requirement: Optional component discovery
+<!-- requirement-id: FOR-02-003 -->
 Forma MAY discover components automatically. Discovered registrations SHALL be inspectable, deterministic and subject to explicit configuration or exclusion.
 
 #### Scenario: Optional component discovery
@@ -22,6 +25,7 @@ Forma MAY discover components automatically. Discovered registrations SHALL be i
 - **THEN** Forma reports the conflict rather than silently selecting one
 
 ### Requirement: Component reusability
+<!-- requirement-id: FOR-02-004 -->
 Application components SHALL be independently reusable across compatible clients, flows and pipelines without duplicating implementation logic.
 
 #### Scenario: Component reusability
@@ -29,6 +33,7 @@ Application components SHALL be independently reusable across compatible clients
 - **THEN** both can reuse its implementation without sharing request-specific mutable state
 
 ### Requirement: Native dependency management
+<!-- requirement-id: FOR-02-005 -->
 Forma SHALL integrate with conventional language-native dependency injection, package management and development tooling without requiring a proprietary dependency injection model.
 
 #### Scenario: Native dependency management
@@ -36,6 +41,7 @@ Forma SHALL integrate with conventional language-native dependency injection, pa
 - **THEN** the dependency can be supplied and mocked through supported conventional tooling
 
 ### Requirement: Protected execution boundaries
+<!-- requirement-id: FOR-02-006 -->
 Developers SHALL be able to compose business behaviour within documented execution boundaries. Mandatory protocol and security operations SHALL remain protected.
 
 #### Scenario: Protected execution boundaries
@@ -43,6 +49,7 @@ Developers SHALL be able to compose business behaviour within documented executi
 - **THEN** the invalid composition is rejected
 
 ### Requirement: Component lifecycle
+<!-- requirement-id: FOR-02-007 -->
 Forma SHALL define component initialization, execution, resource cleanup and supported lifetimes. Invalid or incompatible compositions SHALL be diagnosed.
 
 #### Scenario: Component lifecycle
@@ -50,6 +57,7 @@ Forma SHALL define component initialization, execution, resource cleanup and sup
 - **THEN** the affected application or capability is not declared ready
 
 ### Requirement: Development hot reload
+<!-- requirement-id: FOR-02-008 -->
 Forma SHALL support incremental development updates where supported by the selected SDK and runtime. Invalid updates SHALL produce actionable diagnostics.
 
 #### Scenario: Development hot reload
@@ -57,6 +65,7 @@ Forma SHALL support incremental development updates where supported by the selec
 - **THEN** the developer receives an error and the last valid development version remains available where safe
 
 ### Requirement: Production versioning
+<!-- requirement-id: FOR-02-009 -->
 Production component changes SHALL be authorized, versioned, reproducible and subject to compatibility checks.
 
 #### Scenario: Production versioning
@@ -64,6 +73,7 @@ Production component changes SHALL be authorized, versioned, reproducible and su
 - **THEN** Forma uses a compatible version or safely terminates the journey
 
 ### Requirement: Client composition and registration
+<!-- requirement-id: FOR-02-010 -->
 Forma SHALL support code-defined client capabilities and authorized dynamic client registration. Dynamic registration SHALL NOT introduce arbitrary executable code.
 
 #### Scenario: Client composition and registration
@@ -71,6 +81,7 @@ Forma SHALL support code-defined client capabilities and authorized dynamic clie
 - **THEN** it may reference only capabilities permitted by its registration policy
 
 ### Requirement: Explicit execution state
+<!-- requirement-id: FOR-02-011 -->
 Forma SHALL expose typed, explicitly scoped execution state and provide runtime-managed persistence where required for resumable operations.
 
 #### Scenario: Explicit execution state
@@ -78,6 +89,7 @@ Forma SHALL expose typed, explicitly scoped execution state and provide runtime-
 - **THEN** its authorized state can be resumed without exposing another execution's state
 
 ### Requirement: Safe failure handling
+<!-- requirement-id: FOR-02-012 -->
 Forma SHALL provide secure failure defaults and explicit bounded recovery policies, including applicable deadlines, retries and cancellation.
 
 #### Scenario: Safe failure handling
@@ -85,6 +97,7 @@ Forma SHALL provide secure failure defaults and explicit bounded recovery polici
 - **THEN** the operation fails safely unless an explicitly permitted secure alternative succeeds
 
 ### Requirement: Controlled engine escape hatches
+<!-- requirement-id: FOR-02-013 -->
 Forma MAY expose controlled engine-specific capabilities. Such capabilities SHALL be explicitly identified as nonportable and SHALL NOT bypass mandatory security invariants.
 
 #### Scenario: Controlled engine escape hatches
@@ -92,6 +105,7 @@ Forma MAY expose controlled engine-specific capabilities. Such capabilities SHAL
 - **THEN** its dependency is discoverable during compatibility assessment
 
 ### Requirement: Explicit component communication
+<!-- requirement-id: FOR-02-014 -->
 Component communication SHALL primarily use typed inputs, outputs and explicit contracts rather than unrestricted shared mutable context.
 
 #### Scenario: Explicit component communication
@@ -99,6 +113,7 @@ Component communication SHALL primarily use typed inputs, outputs and explicit c
 - **THEN** the dependency and expected contract are identifiable and testable
 
 ### Requirement: Progressive complexity
+<!-- requirement-id: FOR-02-015 -->
 Forma SHALL provide secure defaults for common scenarios while exposing advanced capabilities when needed. For example, adding a token claim requires the claims API, not knowledge of HSMs, database persistence, Kubernetes or the underlying OAuth engine.
 
 #### Scenario: Progressive complexity
