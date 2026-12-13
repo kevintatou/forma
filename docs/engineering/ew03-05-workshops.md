@@ -9,3 +9,6 @@ Review developer-preview.md gates. Decide required checks, independent review, s
 
 ## EW05 Release
 Review local-only scope and milestone gates in developer-preview.md. Decide CLI inspection vs minimal browser view; Linux first vs extra platforms; source install vs release binaries; exact minimum OAuth/OIDC profile after spike. Demo must support synthetic identity, typed claims edit, verified token and redacted trace. Public release/name/availability subject to owner approval; do not publish employer content or claim production readiness. Preview scope maps to requirement subsets; do not mark whole spec complete. 
+
+## Multilingual amendment (approved)
+EW03: decide native API versus portable semantic boundary, not whether Java is a priority (already approved). EW04: plan reusable contract test fixtures; future SDKs must pass equivalent security and behavior tests. EW05: Rust-only preview; no Java transport or packaging gate. Java second SDK later.
