@@ -9,9 +9,9 @@ Six of twelve approved as of Workshop 06. Remaining workshops can continue after
 
 ## Milestones (proposed)
 - v0.0.1 walking skeleton: local synthetic identity, one registered client, authorization code with PKCE and verifiable token, repeatable test. Local-only; no real users or production secrets.
-- v0.1.0 developer alpha: one SDK, custom auth and claims, reusable components, local tests and basic redacted inspector.
-- v0.2.0 advanced alpha: durable external journeys, hot reload, safe replay, regression generation and comparative DX evidence.
-- v0.5.0 beta: persistent storage, external signing, portable deployment, operations, security and conformance evidence.
+- v0.1.0 developer alpha: Rust SDK, custom auth and claims, reusable components, local tests and basic redacted inspector.
+- v0.2.0 advanced alpha: bounded cross-language component prototype (proposed), durable external journeys, hot reload, safe replay, regression generation and comparative DX evidence.
+- v0.5.0 beta: Java SDK candidate subject to security and compatibility gates, persistent storage, external signing, portable deployment, operations, security and conformance evidence.
 - v1.0.0 production: stable contracts, independent security review, migration and supported profiles.
 
 ## Gates
@@ -22,3 +22,6 @@ Start foundation, research and isolated prototype issues now. Link issues to app
 
 ## Accelerated developer preview
 The adopted [developer preview plan](developer-preview.md) is the immediate local-only demonstration target. It does not replace the longer-term alpha scope or relax release gates. See [EW02](engineering/ew02-dependencies.md) and [EW03–05](engineering/ew03-05-workshops.md).
+
+## Multilingual commitment
+Rust-only first preview; Java prioritized as second SDK for actual identity business components, not just management clients. Shared Rust runtime; portable component semantics now, transport and isolation later. Additional languages demand-driven. Advanced alpha cross-language prototype and beta Java target are planning milestones, not guaranteed availability. No Java work blocks initial preview. Requirements FOR-01-015, FOR-02-016, FOR-04-009, FOR-06-013.
