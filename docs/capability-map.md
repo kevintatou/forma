@@ -1,6 +1,6 @@
 # Capability map
 
-Workshop tracker: 4 of 32 approved. Approval is not implementation or verification.
+Workshop tracker: 5 of 32 approved. Approval is not implementation or verification.
 
 ## Foundations
 
@@ -11,7 +11,7 @@ Workshop tracker: 4 of 32 approved. Approval is not implementation or verificati
 
 ## Identity engineering
 
-5. Client registry — Pending workshop
+5. Client registry — Approved (specification only)
 6. Authentication flows — Pending workshop
 7. Token issuance & enrichment — Pending workshop
 8. Authorization & policies — Pending workshop
