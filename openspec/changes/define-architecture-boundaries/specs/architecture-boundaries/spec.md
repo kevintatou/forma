@@ -63,3 +63,11 @@ Forma SHALL validate composition and extension outputs at applicable startup and
 #### Scenario: Boundary enforcement
 - **WHEN** an extension returns output that violates a mandatory security invariant
 - **THEN** the operation is rejected without issuing an invalid token or granting unauthorized access
+
+### Requirement: Cross-language extension boundaries
+<!-- requirement-id: FOR-04-009 -->
+Forma SHALL preserve its public component semantics across supported SDKs and keep mandatory protocol validation, signing and security authority in the shared runtime. Any future cross-language integration SHALL enforce explicit authorization, scoped data, version compatibility, bounded execution and safe failure; the transport and isolation mechanism remain evidence-gated.
+
+#### Scenario: Cross-language extension boundaries
+- **WHEN** a future Java component returns an incompatible result or becomes unavailable
+- **THEN** the runtime rejects invalid output or follows an explicitly permitted secure fallback without bypassing mandatory checks
