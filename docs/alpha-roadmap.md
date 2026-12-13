@@ -19,3 +19,6 @@ Select engine and SDK through a bounded integration spike; reuse mature protocol
 
 ## Backlog policy
 Start foundation, research and isolated prototype issues now. Link issues to approved specs; gate token/policy/extension implementation on their workshops. Keep experiments separate from production code. Review cross-spec impact before changes. Prefer small vertical slices to implementing every requirement in isolation.
+
+## Accelerated developer preview
+The adopted [developer preview plan](developer-preview.md) is the immediate local-only demonstration target. It does not replace the longer-term alpha scope or relax release gates. See [EW02](engineering/ew02-dependencies.md) and [EW03–05](engineering/ew03-05-workshops.md).
