@@ -19,3 +19,6 @@ Release: clean build/install, reproducible demo and tests on tagged revision, ex
 
 ## Workshop sequence
 EW02 dependency decisions (docs/engineering/ew02-dependencies.md); EW03 workspace boundaries, EW04 quality gates, EW05 release scope (docs/engineering/ew03-05-workshops.md). Product workshop 07 remains next product decision; complete scoped required behavior before production-oriented implementation. Existing requirement IDs and cross-spec impact rules apply.
+
+## SDK scope
+Rust-only preview is explicit. Design portable component semantics without adding cross-language transport, JVM, code generation or a Java SDK to the critical path. Java is the prioritized second SDK in the later roadmap. Existing preview gates unchanged.
