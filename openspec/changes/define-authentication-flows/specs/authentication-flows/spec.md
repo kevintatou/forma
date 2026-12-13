@@ -95,3 +95,11 @@ Forma SHALL support safe cancellation and expiry cleanup including bounded handl
 #### Scenario: Cancellation
 - **WHEN** a user abandons or cancels authentication
 - **THEN** the journey becomes non-resumable and associated resources are cleaned up according to policy
+
+### Requirement: Multilingual authentication components
+<!-- requirement-id: FOR-06-013 -->
+Forma SHALL design reusable authentication component semantics so that future supported SDKs can implement authentication steps and journeys using native tooling. Runtime-managed suspension, resumption, deadlines and execution integrity SHALL remain authoritative; arbitrary cross-language call-stack persistence is not required.
+
+#### Scenario: Multilingual authentication components
+- **WHEN** a future supported Java authentication component participates in a resumable journey
+- **THEN** the runtime applies the same applicable authentication, state-binding, timeout and resumption guarantees as for native Rust, with unsupported execution patterns documented
