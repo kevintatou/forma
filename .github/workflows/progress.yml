@@ -1,0 +1,17 @@
+name: Requirement progress
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  progress:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate requirement IDs and summarize evidence
+        run: |
+          python3 scripts/progress.py > progress.md
+          cat progress.md >> "$GITHUB_STEP_SUMMARY"
+          cat progress.md
