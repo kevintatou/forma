@@ -1,6 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Protected protocol claims
+<!-- requirement-id: FOR-04-001 -->
 Forma SHALL reject unauthorized modifications of protocol-controlled claims and expose only controlled APIs for permitted changes.
 
 #### Scenario: Protected protocol claims
@@ -8,6 +9,7 @@ Forma SHALL reject unauthorized modifications of protocol-controlled claims and 
 - **THEN** Forma rejects token issuance and reports the protected claim without exposing secrets
 
 ### Requirement: Secure failure handling
+<!-- requirement-id: FOR-04-002 -->
 Forma SHALL fail safely when mandatory security dependencies fail. A fallback SHALL be explicitly configured and preserve applicable security requirements.
 
 #### Scenario: Secure failure handling
@@ -15,6 +17,7 @@ Forma SHALL fail safely when mandatory security dependencies fail. A fallback SH
 - **THEN** authentication does not proceed by silently skipping the required check
 
 ### Requirement: Engine independence
+<!-- requirement-id: FOR-04-003 -->
 Business components SHALL use documented Forma contracts rather than engine internals for supported portable capabilities. Portability claims SHALL be backed by verification.
 
 #### Scenario: Engine independence
@@ -22,6 +25,7 @@ Business components SHALL use documented Forma contracts rather than engine inte
 - **THEN** the component uses Forma contracts without requiring engine-specific business logic
 
 ### Requirement: Controlled advanced access
+<!-- requirement-id: FOR-04-004 -->
 Forma MAY expose explicitly marked engine-specific APIs within enforced security boundaries. Their portability limitations SHALL be documented and discoverable.
 
 #### Scenario: Controlled advanced access
@@ -29,6 +33,7 @@ Forma MAY expose explicitly marked engine-specific APIs within enforced security
 - **THEN** the dependency is visible during compatibility review and cannot bypass mandatory security checks
 
 ### Requirement: Least privilege
+<!-- requirement-id: FOR-04-005 -->
 Extensions SHALL receive only authorized data and capabilities necessary for their declared role. Where untrusted code is supported, appropriate enforced isolation SHALL be required; interfaces alone SHALL NOT be represented as a sandbox.
 
 #### Scenario: Least privilege
@@ -36,6 +41,7 @@ Extensions SHALL receive only authorized data and capabilities necessary for the
 - **THEN** the unauthorized access is denied and the event is reported safely
 
 ### Requirement: Replaceable infrastructure
+<!-- requirement-id: FOR-04-006 -->
 Supported infrastructure providers SHALL be replaceable through documented contracts and environment settings without requiring changes to application business logic. Required state migration and compatibility constraints SHALL be documented.
 
 #### Scenario: Replaceable infrastructure
@@ -43,6 +49,7 @@ Supported infrastructure providers SHALL be replaceable through documented contr
 - **THEN** its business components remain unchanged and any required migration is identified
 
 ### Requirement: Dependency boundaries
+<!-- requirement-id: FOR-04-007 -->
 Business components SHALL depend on public supported contracts rather than private runtime implementation details except through explicitly designated escape hatches.
 
 #### Scenario: Dependency boundaries
@@ -50,6 +57,7 @@ Business components SHALL depend on public supported contracts rather than priva
 - **THEN** the unsupported dependency is identified by applicable validation or compatibility tooling
 
 ### Requirement: Boundary enforcement
+<!-- requirement-id: FOR-04-008 -->
 Forma SHALL validate composition and extension outputs at applicable startup and execution boundaries, enforce mandatory protocol and security invariants, and report violations with actionable redacted diagnostics.
 
 #### Scenario: Boundary enforcement
