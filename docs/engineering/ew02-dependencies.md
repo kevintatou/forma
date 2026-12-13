@@ -1,5 +1,5 @@
 # EW02 — Rust dependencies
-Research snapshot 2026-12-13; recommendations pending workshop approval. No crate installed or audited in Forma yet. Pin exact resolved versions after compile, license and advisory checks, not from stale snippets.
+Research snapshot 2026-12-13; dependency policy approved in EW02; exact versions and protocol selection pending experiments. No crate installed or audited in Forma yet. Pin exact resolved versions after compile, license and advisory checks, not from stale snippets.
 
 ## Low-risk defaults proposed
 - Axum (MIT) HTTP, Tokio (MIT) async, Tower middleware: established interoperable stack. https://github.com/tokio-rs/axum ; https://github.com/tokio-rs/tokio ; https://github.com/tower-rs/tower
@@ -18,11 +18,13 @@ NazoAuth AGPL-3.0, reference only due to different licensing model and server ar
 No absence of advisories inferred from search results. Exact manifests for oauth-as/authkestra-op were not accessible during research; verify locally. No measured maturity or security score invented.
 
 ## Bounded selection (#10)
-Test oauth-as first, Authkestra OP second if gaps or for comparison, oxide-auth only if useful. Cap initial spike at two focused engineering days as planning budget, then report blockers; no forced choice. Record exact versions, release history, maintainer/security policy, SPDX and cargo tree, cargo deny output, compile/test results, host responsibilities, OIDC discovery/JWKS/nonce and token validation, redirect/PKCE/replay negatives, extension integration and measured build/startup. Hard gates: compatible license, embeddability, supported protocol behavior, no unresolved blocking security issues, maintainable public boundary. No custom crypto or silent language switch. If no candidate passes, bring alternatives for approval.
+Prototype both Authkestra OP and oauth-as. Prioritize Authkestra for OIDC; oauth-as is an OAuth-only baseline, not a complete OpenID Provider. oxide-auth only if useful. Cap initial spike at two focused engineering days as planning budget, then report blockers; no forced choice. Record exact versions, release history, maintainer/security policy, SPDX and cargo tree, cargo deny output, compile/test results, host responsibilities, OIDC discovery/JWKS/nonce and token validation, redirect/PKCE/replay negatives, extension integration and measured build/startup. Hard gates: compatible license, embeddability, supported protocol behavior, no unresolved blocking security issues, maintainable public boundary. No custom crypto or silent language switch. If no candidate passes, bring alternatives for approval.
 
-## Decisions for review
+## Approved decisions
 1. Adopt commodity stack provisionally, pin after tests.
 2. Prioritize oauth-as and Authkestra as protocol spike candidates.
 3. In-memory local demo, SQLite only when needed.
 4. Use engine signer and independent verification; no extra crypto library without reason.
 5. cargo-deny, minimal features, pinned toolchain and lockfile, no unreviewed new dependencies.
+
+Rust-first, not Rust-only: preserve language-neutral component semantics; future Java SDK interoperability remains an architectural consideration, not a preview deliverable. No transport selected.
