@@ -1,13 +1,13 @@
 # Capability map
 
-Workshop tracker: 3 of 32 approved. Approval is not implementation or verification.
+Workshop tracker: 4 of 32 approved. Approval is not implementation or verification.
 
 ## Foundations
 
 1. Project constitution — Approved (specification only)
 2. Application model & composition — Approved (specification only)
 3. Configuration & conventions — Approved (specification only)
-4. Architecture boundaries — Pending workshop
+4. Architecture boundaries — Approved (specification only)
 
 ## Identity engineering
 
