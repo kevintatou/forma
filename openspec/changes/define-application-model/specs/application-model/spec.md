@@ -119,3 +119,11 @@ Forma SHALL provide secure defaults for common scenarios while exposing advanced
 #### Scenario: Progressive complexity
 - **WHEN** a developer adds a simple custom claim
 - **THEN** unrelated storage, orchestration and cryptographic infrastructure configuration is not required
+
+### Requirement: Language-neutral composition semantics
+<!-- requirement-id: FOR-02-016 -->
+Forma SHALL define portable component roles, typed inputs and outputs, lifecycle, errors and execution-state semantics independently of Rust-specific implementation details. Native SDK APIs MAY be idiomatic and differ in syntax; the first preview need not provide a cross-language transport.
+
+#### Scenario: Language-neutral composition semantics
+- **WHEN** a portable component contract is designed for native Rust
+- **THEN** its meaning can be represented in a future Java SDK without exposing Rust lifetimes, engine objects or memory layout as required cross-language semantics
