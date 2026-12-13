@@ -16,3 +16,9 @@ Each workshop reviews approved and pending capabilities for overlap, contradicti
 | 31 Deployment & upgrades | Compatible flow versions and security updates | Carry forward migration and safe termination semantics |
 
 No material amendment to an earlier approved spec is identified at this stage; integration details remain subject to later workshops and experiments.
+
+## Multilingual product commitment — approved
+
+Owner approved Rust-only preview, shared runtime, Java prioritized second SDK. Added FOR-01-015, FOR-02-016, FOR-04-009 and FOR-06-013; existing IDs and wording preserved. No new runtime verification evidence.
+
+03 Configuration and 05 Client registry remain language-neutral in existing requirements; no amendment necessary. Future workshops 07, 08, 09, 17, 18, 19, 20, 21, 22, 23, 26 and 31 must review language compatibility, native tooling, failure semantics and isolation. See [agenda](engineering/multilingual-workshop-agenda.md). No transport chosen; no second SDK required for preview. Review schema evolution and trust model before remote execution.
