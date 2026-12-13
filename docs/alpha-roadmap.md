@@ -1,0 +1,21 @@
+# Accelerated alpha roadmap
+
+Approved direction: develop incrementally alongside remaining workshops. Specification approval is not implementation or production readiness.
+
+## Priority specification set (12)
+01 Constitution; 02 Application model; 03 Configuration; 04 Architecture boundaries; 05 Client registry; 06 Authentication flows; 07 Token issuance & enrichment; 08 Authorization & policies; 09 Extension contracts; 17 CLI; 19 Testing & simulation; 20 Inspector.
+
+Six of twelve approved as of Workshop 06. Remaining workshops can continue after the prototype backlog starts. Requirement count is not a release gate.
+
+## Milestones (proposed)
+- v0.0.1 walking skeleton: local synthetic identity, one registered client, authorization code with PKCE and verifiable token, repeatable test. Local-only; no real users or production secrets.
+- v0.1.0 developer alpha: one SDK, custom auth and claims, reusable components, local tests and basic redacted inspector.
+- v0.2.0 advanced alpha: durable external journeys, hot reload, safe replay, regression generation and comparative DX evidence.
+- v0.5.0 beta: persistent storage, external signing, portable deployment, operations, security and conformance evidence.
+- v1.0.0 production: stable contracts, independent security review, migration and supported profiles.
+
+## Gates
+Select engine and SDK through a bounded integration spike; reuse mature protocol and crypto implementations. Before any alpha release, establish threat model, applicable protocol conformance tests, secure key/session handling and documented limits. Do not use prototype with real identities or production traffic. No public deployment implied.
+
+## Backlog policy
+Start foundation, research and isolated prototype issues now. Link issues to approved specs; gate token/policy/extension implementation on their workshops. Keep experiments separate from production code. Review cross-spec impact before changes. Prefer small vertical slices to implementing every requirement in isolation.
