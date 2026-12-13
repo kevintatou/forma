@@ -1,11 +1,11 @@
 # Capability map
 
-Workshop tracker: 1 of 32 approved. Approval is not implementation or verification.
+Workshop tracker: 2 of 32 approved. Approval is not implementation or verification.
 
 ## Foundations
 
 1. Project constitution — Approved (specification only)
-2. Application model & composition — Pending workshop
+2. Application model & composition — Approved (specification only)
 3. Configuration & conventions — Pending workshop
 4. Architecture boundaries — Pending workshop
 
