@@ -111,3 +111,11 @@ Forma SHALL distinguish proposed, implemented, verified and released capabilitie
 #### Scenario: Unverified performance
 - **WHEN** a performance target has not been measured
 - **THEN** it is presented as a target rather than an achieved result
+
+### Requirement: Multilingual identity development
+<!-- requirement-id: FOR-01-015 -->
+Forma SHALL pursue native SDKs enabling developers to implement identity application behaviour, including authentication, claims enrichment and policies, in supported programming languages against a shared runtime. The first developer preview SHALL be Rust-only; Java SHALL be prioritized as the second SDK. Support claims SHALL require demonstrated compatibility and security evidence.
+
+#### Scenario: Multilingual identity development
+- **WHEN** a second-language SDK is evaluated for release
+- **THEN** its business component capabilities, native tooling, compatibility and security are verified before being advertised; the Rust preview does not depend on it
