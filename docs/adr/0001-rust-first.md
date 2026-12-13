@@ -3,7 +3,7 @@
 Status: direction approved in Engineering Workshop 01; protocol foundation and production feasibility pending prototype.
 
 ## Decision
-Rust core and first native SDK; developer-owned executable embedding Forma; modular Cargo monorepo; native local development with optional containers; reuse mature protocol/crypto libraries behind Forma-owned contracts. Additional SDK languages deferred. Cargo packages and CLI binaries are proposed distribution defaults.
+Rust core and first native SDK; developer-owned executable embedding Forma; modular Cargo monorepo; native local development with optional containers; reuse mature protocol/crypto libraries behind Forma-owned contracts. Rust-only preview; Java prioritized as the second native SDK for business components on the shared runtime. Other languages deferred. Cargo packages and CLI binaries are proposed distribution defaults.
 
 ## Rationale
 Native typing, composition, memory safety and deployment simplicity align with FOR-01-007, FOR-01-008, FOR-02-001 and FOR-04-003. Rust memory safety does not ensure protocol correctness. Avoid a proprietary DSL, arbitrary durable call-stack serialization and custom cryptography.
@@ -24,3 +24,6 @@ crates/forma (public facade), forma-core (contracts), forma-runtime (execution),
 
 ## Deliverables
 Issue #10: reproducible prototype and candidate matrix; follow-up ADR choosing protocol foundation. #11 security baseline; #12 and #13 gated on selection and relevant approved specs. No production implementation or release approved by this ADR.
+
+## Multilingual amendment
+Approved product commitment FOR-01-015, FOR-02-016, FOR-04-009, FOR-06-013. Portable semantics do not require identical syntax, a stable wire protocol today or Rust ABI exposure. No RPC/JNI/FFM decision yet; later prototype and threat model required. Do not duplicate the runtime in Java.
