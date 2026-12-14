@@ -25,3 +25,6 @@ Rust-only preview is explicit. Design portable component semantics without addin
 
 ## Voice workshop decisions
 Require developer-defined synthetic authentication component from day one, authorization code with S256 PKCE and independent token verification in CI. Rust only. See ADR 0005 and [execution order](engineering/preview-execution-order.md). No runtime implementation claimed.
+
+## Parallel hosted alpha
+[Cloud early access](cloud-alpha.md) is a separate milestone for real development/test integrations after local preview and hosted security gates. No changes to P0–P3 scope or local-only restrictions. Core implementation proceeds independently.
