@@ -9,6 +9,8 @@ ID = r"FOR-\d{2}-\d{3}"
 def render():
     tracker = (ROOT / "docs/capability-map.md").read_text()
     approved = {int(n) for n in re.findall(r"^(\d+)\. .* — Approved", tracker, re.M)}
+    cloud_tracker = (ROOT / "docs/cloud-alpha.md").read_text()
+    cloud_approved = set(re.findall(r"^(C0[1-7])\. .* — Approved", cloud_tracker, re.M))
     alpha = {1,2,3,4,5,6,7,8,9,17,19,20}
     requirements = {}
     paths = sorted((ROOT / "openspec/changes").glob("*/specs/*/spec.md"))
@@ -42,6 +44,7 @@ def render():
     print("\n- Engineering workshops agreed in principle: 5/5 (EW03–05 recorded in ADRs; review and implementation separate)")
     print(f"\n- Workshops approved: {len(approved)}/32")
     print(f"- Alpha workshops approved: {len(approved & alpha)}/12")
+    print(f"- Cloud alpha workshops approved: {len(cloud_approved)}/7 (separate track)")
     print(f"- Approved requirements: {sum(int(r[4:6]) in approved for r in requirements)}")
     for key, count in counts.items():
         print(f"- {key.title()} (recorded evidence): {count}")
