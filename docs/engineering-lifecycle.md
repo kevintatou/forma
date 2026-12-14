@@ -10,3 +10,6 @@ Each technical issue names requirement IDs, dependencies, deliverables, negative
 Run python3 scripts/progress.py from repository root. CI publishes a job summary for each push and pull request. Approval counts come from the capability map and IDs from active/canonical specs. Evidence records are explicit reviewed metadata, not automated proof of a passing remote check. Until evidence integration is built, the dashboard reports recorded evidence only and must not be used as a release gate. Release gate requires independently checking linked PR, CI, revision and release. No evidence is recorded for existing requirements yet.
 
 Python is chosen solely for dependency-free repository tooling, not as the Forma runtime language.
+
+## Voice-approved gates
+Every implemented requirement has linked automated tests; every bug fix has a regression test; required CI checks must pass before merge and the demo must remain green. Enforcement remains pending implementation. See ADR 0004.
