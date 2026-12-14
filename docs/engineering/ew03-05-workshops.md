@@ -12,3 +12,6 @@ Review local-only scope and milestone gates in developer-preview.md. Decide CLI 
 
 ## Multilingual amendment (approved)
 EW03: decide native API versus portable semantic boundary, not whether Java is a priority (already approved). EW04: plan reusable contract test fixtures; future SDKs must pass equivalent security and behavior tests. EW05: Rust-only preview; no Java transport or packaging gate. Java second SDK later.
+
+## Voice decisions — December 14
+EW03, EW04 and EW05 agreed in principle; recorded in ADRs [0003](../adr/0003-runtime-boundaries.md), [0004](../adr/0004-quality-gates.md), [0005](../adr/0005-preview-scope.md). Pending PR review. Unresolved workspace and transport specifics remain proposals.
