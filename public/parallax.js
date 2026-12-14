@@ -4,28 +4,56 @@
   if (!hero || !artwork) return;
 
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const compactScreen = window.matchMedia('(max-width: 650px)');
+  const pointer = window.matchMedia('(hover: hover) and (pointer: fine)');
+  const compact = window.matchMedia('(max-width: 650px)');
   let frame = 0;
+  let x = 0, y = 0, targetX = 0, targetY = 0;
+  const enabled = () => !reducedMotion.matches && pointer.matches && !compact.matches;
+  const clamp = value => Math.max(-1, Math.min(1, value));
 
   function render() {
     frame = 0;
-    if (reducedMotion.matches || compactScreen.matches) {
-      artwork.style.translate = '';
-      return;
+    x += (targetX - x) * 0.12;
+    y += (targetY - y) * 0.12;
+    if (Math.abs(targetX - x) < 0.02 && Math.abs(targetY - y) < 0.02) {
+      x = targetX;
+      y = targetY;
     }
-    const progress = Math.max(0, -hero.getBoundingClientRect().top);
-    const offset = Math.min(24, progress * 0.06);
-    artwork.style.translate = '0 ' + offset.toFixed(2) + 'px';
+    artwork.style.translate = x.toFixed(2) + 'px ' + y.toFixed(2) + 'px';
+    if (x !== targetX || y !== targetY) schedule();
   }
 
   function schedule() {
     if (!frame) frame = requestAnimationFrame(render);
   }
 
-  window.addEventListener('scroll', schedule, { passive: true });
-  window.addEventListener('resize', schedule, { passive: true });
-  window.addEventListener('pageshow', schedule);
-  reducedMotion.addEventListener('change', schedule);
-  compactScreen.addEventListener('change', schedule);
-  schedule();
+  function reset() {
+    targetX = 0;
+    targetY = 0;
+    if (!enabled()) {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      x = y = 0;
+      artwork.style.translate = '';
+    } else {
+      schedule();
+    }
+  }
+
+  hero.addEventListener('pointermove', event => {
+    if (!enabled() || event.pointerType !== 'mouse') return;
+    const rect = hero.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    targetX = clamp((event.clientX - rect.left) / rect.width * 2 - 1) * 12;
+    targetY = clamp((event.clientY - rect.top) / rect.height * 2 - 1) * 8;
+    schedule();
+  }, { passive: true });
+  hero.addEventListener('pointerleave', reset);
+  hero.addEventListener('pointercancel', reset);
+  window.addEventListener('blur', reset);
+  window.addEventListener('resize', reset, { passive: true });
+  window.addEventListener('pageshow', reset);
+  reducedMotion.addEventListener('change', reset);
+  pointer.addEventListener('change', reset);
+  compact.addEventListener('change', reset);
 })();
