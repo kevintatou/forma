@@ -3,3 +3,14 @@
 /* Concise landing page */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .idea{padding-top:46px;padding-bottom:70px}.principles{margin-top:0}.development{padding-top:0;padding-bottom:70px}.development-note{display:flex;align-items:center;justify-content:space-between;gap:40px;padding:42px;border-radius:24px;background:#eeece7}.development-note .eyebrow{margin-bottom:18px}.development-note h2{font-size:36px}.development-note p:last-child{font-size:15px;line-height:1.7;color:var(--muted);margin:18px 0 0}.development-note .button{flex-shrink:0}@media(max-width:650px){.idea{padding-top:30px;padding-bottom:45px}.development{padding-bottom:45px}.development-note{display:block;padding:28px}.development-note .button{margin-top:25px}.hero{min-height:790px}}
+
+/* Gentle ambient movement for touch devices and compact screens. */
+@keyframes mobile-drift {
+  0%, 100% { translate: 0 0; }
+  50% { translate: 6px -9px; }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: none),
+       (prefers-reduced-motion: no-preference) and (pointer: coarse),
+       (prefers-reduced-motion: no-preference) and (max-width: 650px) {
+  .hero-art img { animation: mobile-drift 12s ease-in-out infinite; }
+}
