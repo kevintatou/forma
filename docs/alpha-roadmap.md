@@ -25,3 +25,6 @@ The adopted [developer preview plan](developer-preview.md) is the immediate loca
 
 ## Multilingual commitment
 Rust-only first preview; Java prioritized as second SDK for actual identity business components, not just management clients. Shared Rust runtime; portable component semantics now, transport and isolation later. Additional languages demand-driven. Advanced alpha cross-language prototype and beta Java target are planning milestones, not guaranteed availability. No Java work blocks initial preview. Requirements FOR-01-015, FOR-02-016, FOR-04-009, FOR-06-013.
+
+## Engineering workshop status
+EW01–05 agreed in principle; EW03–05 documented for PR review. Six of twelve alpha product workshops approved; 07 in progress. Start isolated dependency experiments after engineering review. [Execution order](engineering/preview-execution-order.md).
