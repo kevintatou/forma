@@ -39,6 +39,7 @@ def render():
         for key, gate in zip(counts, gates):
             counts[key] += int(gate)
     print("# Forma engineering progress")
+    print("\n- Engineering workshops agreed in principle: 5/5 (EW03–05 recorded in ADRs; review and implementation separate)")
     print(f"\n- Workshops approved: {len(approved)}/32")
     print(f"- Alpha workshops approved: {len(approved & alpha)}/12")
     print(f"- Approved requirements: {sum(int(r[4:6]) in approved for r in requirements)}")
