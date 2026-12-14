@@ -22,3 +22,17 @@ No material amendment to an earlier approved spec is identified at this stage; i
 Owner approved Rust-only preview, shared runtime, Java prioritized second SDK. Added FOR-01-015, FOR-02-016, FOR-04-009 and FOR-06-013; existing IDs and wording preserved. No new runtime verification evidence.
 
 03 Configuration and 05 Client registry remain language-neutral in existing requirements; no amendment necessary. Future workshops 07, 08, 09, 17, 18, 19, 20, 21, 22, 23, 26 and 31 must review language compatibility, native tooling, failure semantics and isolation. See [agenda](engineering/multilingual-workshop-agenda.md). No transport chosen; no second SDK required for preview. Review schema evolution and trust model before remote execution.
+
+## Cloud early access — owner-adopted direction
+| Capability | Impact / disposition |
+|---|---|
+| 01 Constitution | FOR-01-009/011/012: preserve provider independence, Apache-2.0 core and community; separate commercial service. Clarify licensing scope in C01 before any amendment. |
+| 02/03 Application/configuration | Developer-owned build and portable settings; C03 review artifact and secret injection contracts. |
+| 04 Architecture | FOR-04-005/006/008: enforce isolation for untrusted code; C04 threat model and cross-tenant negative tests; no new runtime tenancy assumption. |
+| 05/06 Clients and flows | Dev/test client registration, exact redirect, environment-specific secrets and journey state; no change to approved requirements. |
+| 07/08/09 Tokens/policies/extensions | Preserve protected claims, scoped access, bounded execution; review cloud effects before approving these workshops. |
+| 17/19/20 CLI/testing/Inspector | Portable deploy workflow, tenant-isolated diagnostics and synthetic fixtures; OTel interoperability, no sensitive telemetry. |
+| 24–27 Conformance/keys/isolation/audit | Hosted release needs profile evidence, project-specific keys, build/runtime isolation and redacted correlated audit. |
+| 28–32 Portability/recovery/tenancy/deployment/governance | Reuse core contracts; C01–C07 cover commercial orchestration, not replacement core specifications. |
+
+No existing approved OpenSpec wording changed: C01/C04 will propose explicit amendments if required. Local-only prototype gates remain intact; hosted alpha has separate release gates. See [cloud track](cloud-alpha.md).
