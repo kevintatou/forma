@@ -28,3 +28,6 @@ Rust-only first preview; Java prioritized as second SDK for actual identity busi
 
 ## Engineering workshop status
 EW01–05 agreed in principle; EW03–05 documented for PR review. Six of twelve alpha product workshops approved; 07 in progress. Start isolated dependency experiments after engineering review. [Execution order](engineering/preview-execution-order.md).
+
+## Cloud early-access track — adopted
+See [Cloud alpha](cloud-alpha.md) and #18. Plan C01/C04 alongside core implementation; deploy invite-only low-cost development/test environments after local preview and independent hosted security gates. The prohibition on public deployment/real identities above applies to the local prototype, not a separately gated hosted dev/test release. No production identities or traffic in alpha. No cloud dependency blocks core preview, no provider or price committed. Commercial control plane separate from Apache-2.0 core.
