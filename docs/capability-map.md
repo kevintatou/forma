@@ -56,3 +56,6 @@ Alpha priority and implementation gates: [accelerated roadmap](alpha-roadmap.md)
 Cross-spec reviews: [impact log](spec-impact-reviews.md).
 
 Multilingual product commitment: Rust-only preview; Java prioritized second SDK. [Pending workshop agenda](engineering/multilingual-workshop-agenda.md). Four additional approved requirements in workshops 01, 02, 04 and 06; workshop count unchanged.
+
+## Parallel Cloud alpha
+Seven separate workshops tracked in [Cloud alpha](cloud-alpha.md), #18; 0 of 7 approved. C01 and C04 first. Core 32-workshop denominator unchanged; cloud planning is not runtime verification.
