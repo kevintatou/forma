@@ -22,3 +22,6 @@ EW02 dependency decisions (docs/engineering/ew02-dependencies.md); EW03 workspac
 
 ## SDK scope
 Rust-only preview is explicit. Design portable component semantics without adding cross-language transport, JVM, code generation or a Java SDK to the critical path. Java is the prioritized second SDK in the later roadmap. Existing preview gates unchanged.
+
+## Voice workshop decisions
+Require developer-defined synthetic authentication component from day one, authorization code with S256 PKCE and independent token verification in CI. Rust only. See ADR 0005 and [execution order](engineering/preview-execution-order.md). No runtime implementation claimed.
