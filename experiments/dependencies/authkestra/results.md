@@ -18,3 +18,21 @@ Date: 2026-12-15. Actual CI run [49665198062](https://github.com/kevintatou/form
 | Security/maintenance/license gate, memory, startup, cross-candidate benchmarks | Not tested |
 
 The test exercises actual upstream handlers with a synthetic application-owned identity and ephemeral key. The verifier is separately configured from public key material, but uses the same JWT library as the engine. A successful collision test does not demonstrate a safe extensibility point. Do not select the engine yet: evaluate the claims insertion boundary and HTTP host duties, then compare the OAuth-only candidate. No production requirement verification credit.
+
+## Phase 2–3: claims and real HTTP/browser (2026-12-15)
+
+- [9 handler tests passed](https://github.com/kevintatou/forma/actions/runs/49667822786): actual ordinary-grant arbitrary attribute visibility, and delegate-then-remint for custom top-level access/ID claims.
+- [10 tests passed](https://github.com/kevintatou/forma/actions/runs/49668005796): added real Axum loopback HTTP discovery, JWKS, validated redirect, form token exchange, independent client validation and replay rejection. HTTP fixture lock artifact [16940581695](https://github.com/kevintatou/forma/actions/runs/49668005796/artifacts/16940581695) SHA256 6fd022d9fd87dcc890dd4f9ecf98efd85276188a4c1eb68839fb8f5afdd075ac verified on download and committed, 289 registry packages including fixture dependencies.
+- [11 tests passed on committed lock](https://github.com/kevintatou/forma/actions/runs/49668473684), head 2d476041bbe5814189ea553b7407ff0ce51466af: actual headless Chrome follows the redirect and exchanges the code; Web Crypto independently verifies RS256 signature via discovery and JWKS. Checks state, issuer, audience, subject, nonce, expiry/iat and no-store response; replay refused. Synthetic authenticated subject, not a real login system.
+
+### Claims decision gate
+
+Default arbitrary attributes are serialized inside the engine-specific nested identity claim; the synthetic internal marker was visible in both tokens. Arbitrary attributes do not become top-level claims. Forma must never pass general application state to the candidate identity.
+
+The documented grant override allows delegation to existing code consumption and PKCE checks, then re-minting. The bounded test adapter adds an explicit membership claim to both valid tokens while preserving issuer, subject, audience, jti, nonce, scope, client binding and tested token type, and refuses duplicate/protected names and lifetime extension. It does NOT prove a general safe hook: signing twice introduces issuance timing/side effects, does not cover refresh, DPoP, mTLS or arbitrary future claims, and requires maintenance as the engine evolves. Do not adopt post-sign decoration or duplicate the grant for production. Prefer an upstream pre-sign claim hook, explicit approved typed claims scoped by token kind/client/scope, and test that enrichment failure returns no response token.
+
+### Candidate comparison
+
+[oauth-as experiment #27](https://github.com/kevintatou/forma/pull/27): six shared OAuth cases passed, opaque-token introspection confirmed and replay revokes the already issued opaque token. [Locked rerun passed](https://github.com/kevintatou/forma/actions/runs/49668512197). 28 registry packages in its smaller OAuth-only test graph. No demonstrated OIDC ID-token or nonce support, so not an equivalent protocol foundation for the required preview. Authkestra replay test verifies code cannot be redeemed again; it does not demonstrate revocation of a previously issued self-contained JWT. No comparative performance conclusion from these distinct feature graphs/runners.
+
+Recommendation: Authkestra remains the leading provisional candidate for the synthetic OIDC walking skeleton, not a settled production selection. Resolve clean claims extension, dependency policy check, host responsibilities and scoped production conformance before the final ADR. No requirement verification credit.
