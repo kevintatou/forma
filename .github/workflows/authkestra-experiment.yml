@@ -26,6 +26,8 @@ jobs:
         run: cargo tree --locked -e features > dependency-tree.txt
       - name: Execute candidate handler tests
         run: cargo test --locked
+      - name: Execute isolated pre-sign hook experiment
+        run: CARGO_TARGET_DIR="$PWD/target" python3 presign_probe.py
       - name: Retain dependency evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
