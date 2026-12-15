@@ -14,3 +14,21 @@
        (prefers-reduced-motion: no-preference) and (max-width: 650px) {
   .hero-art img { animation: mobile-drift 12s ease-in-out infinite; }
 }
+
+/* API concept examples; preserve the landing page's existing visual language. */
+.examples{padding-block:26px 82px}
+.examples-heading{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:end;margin-bottom:44px}
+.examples-heading .eyebrow{margin-bottom:18px}
+.examples-heading>p{font-size:14px;line-height:1.75;color:var(--muted);margin:0}
+.examples-list{border-top:1px solid var(--line)}
+.example{display:grid;grid-template-columns:minmax(0, .85fr) minmax(0, 1.15fr);gap:48px;align-items:center;padding-block:28px;border-bottom:1px solid var(--line)}
+.example h3{margin:12px 0 8px}
+.snippet{min-width:0;background:#f0ede8;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.snippet-label{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:12px 18px;font:11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;color:#57525e}
+.snippet pre{margin:0;padding:20px;overflow-x:auto;font:13px/1.8 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:4}
+.snippet pre:focus-visible{outline:2px solid var(--violet);outline-offset:-3px}
+.snippet code{font:inherit}
+.snippet .kw{color:#6730c5;font-weight:600}
+.snippet .str{color:#32654a}
+.examples-foot{display:flex;align-items:baseline;gap:10px;font-size:12px;line-height:1.7;color:var(--muted);margin:26px 0 0}
+@media(max-width:650px){.examples{padding-block:15px 48px}.examples-heading,.example{grid-template-columns:minmax(0,1fr);gap:18px}.examples-heading{margin-bottom:28px}.example{padding-block:24px}.snippet pre{font-size:12px;padding:16px}.snippet-label{padding:10px 16px}}
