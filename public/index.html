@@ -26,17 +26,17 @@
 <a class="status" href="#development"><span class="dot" aria-hidden="true"></span> In development <span aria-hidden="true">↗</span></a>
 <h1 id="hero-title">Identity,<br>composed<span class="violet">.</span></h1>
 <p class="intro">A framework for building<br>identity applications in code.</p>
-<div class="actions"><a class="button primary" href="https://github.com/kevintatou/forma">Explore Forma <span aria-hidden="true">↗</span></a><a class="button quiet" href="#quickstart">See the quickstart <span aria-hidden="true">↓</span></a></div>
+<div class="actions"><a class="button primary" href="#quickstart">See the quickstart <span aria-hidden="true">↓</span></a><a class="button quiet" href="https://github.com/kevintatou/forma">Explore source <span aria-hidden="true">↗</span></a></div>
 
 </div>
 <div class="hero-art" aria-hidden="true"><img src="/assets/forma-flow.svg" alt="" width="1000" height="700"></div>
 <div class="hero-bottom"><span>A FRAMEWORK FOR IDENTITY ENGINEERING</span><span>01 — THE BEGINNING</span></div>
 </section>
 <section class="examples wrap" id="quickstart" aria-labelledby="quickstart-title">
-<div class="examples-heading"><div><p class="eyebrow">Quickstart concept / Rust</p><h2 id="quickstart-title">From zero to sign-in.</h2></div><p>The developer experience we are building toward. These commands and APIs are illustrative and not available yet.</p></div>
+<div class="examples-heading"><div><p class="eyebrow">Quickstart concept / Rust</p><h2 id="quickstart-title">From zero to sign-in.</h2></div><p>Our goal: your first local sign-in in five minutes. Proposed commands and APIs; not yet available.</p></div>
 <div class="examples-list">
-<article class="example"><div><h3>Create an application.</h3><p>Start with a local development template. No external database or identity provider required.</p></div><div class="snippet"><div class="snippet-label">Terminal <span>CLI concept</span></div><pre tabindex="0" aria-label="Proposed Forma project creation command"><code>forma init my-identity</code></pre></div></article>
-<article class="example"><div><h3>Define your identity application.</h3><p>Register an OIDC client, choose its redirect URI and scopes, and connect a sign-in flow. The development template supplies an isolated demo user and a local callback client.</p></div><div class="snippet"><div class="snippet-label">src/main.rs <span>API concept</span></div><pre tabindex="0" aria-label="Proposed Rust identity application"><code><span class="kw">use</span> forma::prelude::*;
+<article class="example"><div><h3>Create an application.</h3><p>A runnable Rust starter. No Docker, external database, identity provider or cloud account required for local development.</p></div><div class="snippet"><div class="snippet-label">Terminal <span>CLI concept</span></div><pre tabindex="0" aria-label="Proposed Forma project creation command"><code>forma new my-identity</code></pre></div></article>
+<article class="example"><div><h3>Define your identity application.</h3><p>Define your client, scopes and sign-in flow in code. The starter includes a local callback client and an isolated demo user.</p></div><div class="snippet"><div class="snippet-label">src/main.rs <span>API concept</span></div><pre tabindex="0" aria-label="Proposed Rust identity application"><code><span class="kw">use</span> forma::prelude::*;
 
 <span class="kw">fn</span> main() -&gt; Result&lt;()&gt; {
     <span class="kw">let</span> mut app = App::new();
@@ -53,7 +53,7 @@
 
     app.run()
 }</code></pre></div></article>
-<article class="example"><div><h3>Run it. Sign in.</h3><p>Launch locally and open the demo client in your browser. Sign in with a generated development-only account, then inspect the resulting ID and access tokens in the demo callback. No production credentials or configuration needed.</p></div><div class="snippet"><div class="snippet-label">Terminal <span>Illustrative session</span></div><pre tabindex="0" aria-label="Proposed local development command and output"><code>forma dev --project my-identity
+<article class="example"><div><h3>Run it. Sign in.</h3><p>Open the demo client, sign in with a generated development-only account and inspect the resulting tokens.</p></div><div class="snippet"><div class="snippet-label">Terminal <span>Illustrative session</span></div><pre tabindex="0" aria-label="Proposed local development command and output"><code>forma dev --project my-identity
 
 <span class="str">Identity server ready</span>
 Demo client: http://127.0.0.1:3000
@@ -88,7 +88,8 @@ Development mode · local only</code></pre></div></article>
 
 client.allow_scope(<span class="str">"admin"</span>, admin);</code></pre></div></article>
 </div>
-<p class="examples-foot"><span class="dot" aria-hidden="true"></span> Designed around OpenTelemetry: correlated traces, logs and metrics, without blocking identity operations.</p>
+<div class="examples-list"><article class="example"><div><h3>Change it. Test it. Understand it.</h3><p>Run component tests and inspect a redacted execution trace locally. OpenTelemetry is designed to observe identity operations without blocking them.</p></div><div class="snippet"><div class="snippet-label">Terminal <span>CLI concept</span></div><pre tabindex="0" aria-label="Proposed test and inspection commands"><code>forma test
+forma inspect</code></pre></div></article></div>
 </section>
 <section class="development wrap" id="development" aria-labelledby="development-title">
 <div class="development-note"><div><p class="eyebrow">Where we are</p><h2 id="development-title">Taking shape.</h2><p>In specification and research. No runtime yet.<br>Rust first. Java SDK planned.</p></div><a class="button primary" href="https://github.com/kevintatou/forma">Follow on GitHub <span aria-hidden="true">↗</span></a></div>
