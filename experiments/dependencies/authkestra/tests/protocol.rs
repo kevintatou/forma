@@ -54,13 +54,17 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::new_with_urls(ISSUER, REDIRECT).await
+    }
+
+    async fn new_with_urls(issuer: &str, redirect: &str) -> Self {
         let clients = MemoryStore::<ClientRegistration>::new();
         for client_id in [CLIENT, OTHER] {
             #[allow(deprecated)]
             let registration = ClientRegistration {
                 client_id: client_id.into(),
                 client_secret_hash: None,
-                redirect_uris: vec![REDIRECT.into()],
+                redirect_uris: vec![redirect.into()],
                 grant_types: vec![GrantType::AuthorizationCode],
                 scopes: vec!["openid".into(), "profile".into()],
                 require_pkce: true,
@@ -83,7 +87,7 @@ impl Fixture {
             MemoryStore::<authkestra_op::device::DeviceCodeSession>::new(),
         );
         let config = OpConfig {
-            issuer: ISSUER.into(),
+            issuer: issuer.into(),
             scopes_supported: vec!["openid".into(), "profile".into(), "admin".into()],
             response_types_supported: vec!["code".into()],
             grant_types_supported: vec!["authorization_code".into()],
@@ -101,7 +105,7 @@ impl Fixture {
         assert!(key.status.success(), "generate fixture signing key");
         let tokens = TokenManager::new_asymmetric(
             &key.stdout,
-            Some(ISSUER.into()),
+            Some(issuer.into()),
             Some("ephemeral-test-key".into()),
         )
         .expect("construct token manager");
@@ -454,4 +458,134 @@ async fn delegated_grant_can_remint_custom_top_level_claims_without_reimplementi
     assert!(decorate_valid_access_token(&f.tokens, &original.access_token, &membership, "iss").is_err());
     assert!(decorate_valid_access_token(&f.tokens, &access, &membership, "membership").is_err());
     rejected(f.exchange(&code, CLIENT, REDIRECT, Some(VERIFIER)).await);
+}
+
+mod http_probe {
+    use super::*;
+    use axum::{
+        Form, Json, Router,
+        extract::{Query, State},
+        http::{StatusCode, header},
+        response::{IntoResponse, Redirect, Response},
+        routing::{get, post},
+    };
+    use std::sync::Arc;
+    use tokio::{net::TcpListener, sync::Mutex};
+
+    type Host = Arc<Mutex<Fixture>>;
+
+    async fn discovery(State(host): State<Host>) -> Json<OidcDiscovery> {
+        let f = host.lock().await;
+        let mut metadata = OidcDiscovery::from_config(&f.config);
+        // This isolated fixture has no userinfo route. Do not advertise one.
+        metadata.userinfo_endpoint = None;
+        Json(metadata)
+    }
+
+    async fn jwks(State(host): State<Host>) -> Json<JwksResponse> {
+        let f = host.lock().await;
+        Json(JwksResponse::new(f.tokens.public_jwk()))
+    }
+
+    async fn authorize(State(host): State<Host>, Query(req): Query<AuthorizeRequest>) -> Response {
+        // The probe injects a synthetic authenticated user; it is not a
+        // production login endpoint or a proof of browser authentication.
+        let mut f = host.lock().await;
+        match f.authorize(req).await {
+            AuthorizeOutcome::Redirect(url) => Redirect::to(&url).into_response(),
+            _ => StatusCode::BAD_REQUEST.into_response(),
+        }
+    }
+
+    async fn token(State(host): State<Host>, Form(req): Form<TokenRequest>) -> Response {
+        let mut f = host.lock().await;
+        let Fixture { config, store, tokens } = &mut *f;
+        let result = handle_token(req, None, config, store.as_mut(), tokens).await;
+        let mut response = match result {
+            Ok(tokens) => Json(tokens).into_response(),
+            Err(err) => (StatusCode::BAD_REQUEST, Json(err)).into_response(),
+        };
+        response.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+        response.headers_mut().insert(header::PRAGMA, "no-cache".parse().unwrap());
+        response
+    }
+
+    async fn callback(Query(params): Query<HashMap<String, String>>) -> Json<HashMap<String, String>> {
+        Json(params)
+    }
+
+    fn curl(url: &str, args: &[&str]) -> (u16, Value) {
+        let output = Command::new("curl")
+            .args(["--silent", "--show-error", "--noproxy", "*", "--max-time", "10",
+                   "--write-out", "\n%{http_code}"])
+            .args(args).arg(url).output().expect("curl available");
+        assert!(output.status.success(), "HTTP fixture request succeeded");
+        let body = String::from_utf8(output.stdout).expect("UTF-8 response");
+        let (body, status) = body.rsplit_once('\n').expect("status");
+        (status.parse().expect("numeric HTTP status"), serde_json::from_str(body).expect("JSON response"))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn real_loopback_http_discovery_redirect_grant_and_verification() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback bind");
+        let issuer = format!("http://{}", listener.local_addr().unwrap());
+        let redirect = format!("{issuer}/callback");
+        let host = Arc::new(Mutex::new(Fixture::new_with_urls(&issuer, &redirect).await));
+        let app = Router::new()
+            .route("/.well-known/openid-configuration", get(discovery))
+            .route("/jwks.json", get(jwks))
+            .route("/authorize", get(authorize))
+            .route("/token", post(token))
+            .route("/callback", get(callback))
+            .with_state(host);
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        // Exercise real HTTP wire responses; curl follows the authorization
+        // redirect, while the independent client validates state and nonce.
+        let (status, metadata) = curl(&format!("{issuer}/.well-known/openid-configuration"), &[]);
+        assert_eq!(status, 200);
+        assert_eq!(metadata["issuer"], issuer);
+        assert_eq!(metadata["code_challenge_methods_supported"], json!(["S256"]));
+        let (status, keys) = curl(metadata["jwks_uri"].as_str().unwrap(), &[]);
+        assert_eq!(status, 200);
+        let public = &keys["keys"][0];
+        let key = DecodingKey::from_rsa_components(
+            public["n"].as_str().expect("modulus"),
+            public["e"].as_str().expect("exponent"),
+        ).expect("construct public verifier");
+        let mut authorize_url = Url::parse(metadata["authorization_endpoint"].as_str().unwrap()).unwrap();
+        authorize_url.query_pairs_mut().extend_pairs([
+            ("client_id", CLIENT), ("redirect_uri", &redirect), ("response_type", "code"),
+            ("scope", "openid profile"), ("state", STATE), ("code_challenge", CHALLENGE),
+            ("code_challenge_method", "S256"), ("nonce", NONCE),
+        ]);
+        let (status, callback) = curl(authorize_url.as_str(), &["--location", "--max-redirs", "1"]);
+        assert_eq!(status, 200);
+        assert_eq!(callback["state"], STATE);
+        assert!(callback.get("error").is_none());
+        let code = callback["code"].as_str().expect("authorization code");
+
+        let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs([
+            ("grant_type", "authorization_code"), ("client_id", CLIENT), ("redirect_uri", &redirect),
+            ("code", code), ("code_verifier", VERIFIER),
+        ]).finish();
+        let endpoint = metadata["token_endpoint"].as_str().expect("discovered token endpoint");
+        let args = ["--header", "Content-Type: application/x-www-form-urlencoded", "--data", body.as_str()];
+        let (status, response) = curl(endpoint, &args);
+        assert_eq!(status, 200);
+        assert!(response["access_token"].is_string());
+        let id = response["id_token"].as_str().expect("signed ID token");
+        let mut validation = Validation::new(Algorithm::RS256);
+        validation.set_issuer(&[issuer.as_str()]);
+        validation.set_audience(&[CLIENT]);
+        validation.set_required_spec_claims(&["iss", "sub", "aud", "exp"]);
+        validation.leeway = 0;
+        let claims = decode::<Value>(id, &key, &validation).expect("valid HTTP-issued ID token").claims;
+        assert_eq!(claims["nonce"], NONCE);
+        assert_eq!(claims["sub"], "synthetic-user");
+        let (status, replay) = curl(endpoint, &args);
+        assert_eq!(status, 400);
+        assert_eq!(replay["error"], "invalid_grant");
+        task.abort();
+    }
 }
