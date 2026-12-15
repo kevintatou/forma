@@ -1,0 +1,12 @@
+[package]
+name = "forma"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Code-first identity framework (pre-release workspace scaffold)"
+publish = false
+
+[lints]
+workspace = true
