@@ -22,18 +22,13 @@ jobs:
           persist-credentials: false
       - name: Record environment
         run: rustc -Vv && cargo -V && openssl version
-      - name: Resolve first experiment lockfile
-        run: |
-          set -euo pipefail
-          if [ ! -f Cargo.lock ]; then
-            cargo generate-lockfile
-          fi
-          cargo tree --locked -e features > dependency-tree.txt
+      - name: Inspect pinned dependency graph
+        run: cargo tree --locked -e features > dependency-tree.txt
       - name: Execute candidate handler tests
         run: cargo test --locked
       - name: Retain dependency evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: authkestra-handler-evidence
           path: |
