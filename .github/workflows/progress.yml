@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test requirement evidence validator
+        run: python3 -m unittest discover -s tests -p 'test_progress.py' -v
       - name: Validate requirement IDs and summarize evidence
         run: |
           python3 scripts/progress.py > progress.md
