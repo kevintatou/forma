@@ -588,4 +588,88 @@ mod http_probe {
         assert_eq!(replay["error"], "invalid_grant");
         task.abort();
     }
+    async fn browser_callback() -> axum::response::Html<&'static str> {
+        // The browser is the test RP. It uses Web Crypto, not the issuer's
+        // JWT library. No actual user credentials or tokens are printed.
+        axum::response::Html(r#"<!doctype html>
+<html><body data-result="pending">Synthetic OIDC browser fixture
+<script>
+(async () => {
+    const assert = (ok, msg) => { if (!ok) throw Error(msg); };
+    const b64 = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(s.length/4)*4,'=')), c => c.charCodeAt(0));
+    const obj = s => JSON.parse(new TextDecoder().decode(b64(s)));
+    const q = new URLSearchParams(location.search);
+    assert(q.get('state') === 'synthetic-state' && q.has('code') && !q.has('error'), 'state');
+    const m = await fetch('/.well-known/openid-configuration').then(r => r.json());
+    assert(m.issuer === location.origin && m.code_challenge_methods_supported.includes('S256'), 'metadata');
+    const params = new URLSearchParams({grant_type:'authorization_code',client_id:'forma-demo',
+        redirect_uri: location.origin + '/browser-callback',code:q.get('code'),
+        code_verifier:'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'});
+    const res = await fetch(m.token_endpoint, {method:'POST',body:params});
+    assert(res.ok && res.headers.get('cache-control') === 'no-store', 'exchange');
+    const t = await res.json();
+    assert(typeof t.access_token === 'string', 'access token missing');
+    const [h,p,s] = t.id_token.split('.');
+    const head = obj(h), claims = obj(p);
+    assert(head.alg === 'RS256', 'algorithm');
+    const jwks = await fetch(m.jwks_uri).then(r => r.json());
+    const jwk = jwks.keys.find(k => k.kid === head.kid && k.kty === 'RSA');
+    assert(jwk, 'key selection');
+    const key = await crypto.subtle.importKey('jwk',jwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+    assert(await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,b64(s),new TextEncoder().encode(h+'.'+p)), 'signature');
+    const now = Math.floor(Date.now()/1000);
+    assert(claims.iss === m.issuer && (claims.aud === 'forma-demo' || (Array.isArray(claims.aud) && claims.aud.length === 1 && claims.aud[0] === 'forma-demo'))
+        && claims.sub === 'synthetic-user' && claims.nonce === 'synthetic-nonce'
+        && Number.isInteger(claims.exp) && claims.exp > now && Number.isInteger(claims.iat), 'claims');
+    const replay = await fetch(m.token_endpoint, {method:'POST',body:params});
+    assert(replay.status === 400 && (await replay.json()).error === 'invalid_grant', 'replay');
+    document.body.dataset.result = 'verified';
+})().catch(err => { document.body.dataset.result = 'failed'; document.body.dataset.reason = err.message; });
+</script></body></html>"#)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn actual_browser_oidc_redirect_and_webcrypto_verification() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback bind");
+        let issuer = format!("http://{}", listener.local_addr().unwrap());
+        let redirect = format!("{issuer}/browser-callback");
+        let host = Arc::new(Mutex::new(Fixture::new_with_urls(&issuer, &redirect).await));
+        let app = Router::new()
+            .route("/.well-known/openid-configuration", get(discovery))
+            .route("/jwks.json", get(jwks))
+            .route("/authorize", get(authorize))
+            .route("/token", post(token))
+            .route("/browser-callback", get(browser_callback))
+            .with_state(host);
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut url = Url::parse(&format!("{issuer}/authorize")).unwrap();
+        url.query_pairs_mut().extend_pairs([
+            ("client_id", CLIENT), ("redirect_uri", &redirect), ("response_type", "code"),
+            ("scope", "openid profile"), ("state", STATE), ("code_challenge", CHALLENGE),
+            ("code_challenge_method", "S256"), ("nonce", NONCE),
+        ]);
+        let chrome = ["google-chrome", "google-chrome-stable", "chromium"]
+            .into_iter()
+            .find(|bin| Command::new(bin).arg("--version").output().is_ok_and(|o| o.status.success()))
+            .expect("CI runner must provide Chrome/Chromium for browser evidence");
+        let profile = std::env::temp_dir().join(format!("forma-browser-{}-{}", std::process::id(), listener_port(&issuer)));
+        let arg = format!("--user-data-dir={}", profile.display());
+        let output = Command::new("timeout")
+            .args(["45s", chrome, "--headless", "--no-sandbox", "--disable-gpu",
+                "--disable-dev-shm-usage", "--disable-background-networking", "--no-first-run",
+                "--no-default-browser-check", "--virtual-time-budget=15000", "--dump-dom"])
+            .arg(arg).arg(url.as_str()).output().expect("execute browser");
+        let dom = String::from_utf8_lossy(&output.stdout);
+        let verified = dom.contains("data-result=\"verified\"");
+        let reason = dom.split("data-reason=\"").nth(1).and_then(|s| s.split('"').next()).unwrap_or("missing completion");
+        let _ = std::fs::remove_dir_all(&profile);
+        task.abort();
+        assert!(output.status.success(), "headless browser exited unsuccessfully");
+        assert!(verified, "browser verification failed: {reason}");
+    }
+
+    fn listener_port(issuer: &str) -> u16 {
+        Url::parse(issuer).unwrap().port().unwrap()
+    }
+
 }
