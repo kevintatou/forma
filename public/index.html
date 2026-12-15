@@ -26,7 +26,7 @@
 <a class="status" href="#development"><span class="dot" aria-hidden="true"></span> In development <span aria-hidden="true">↗</span></a>
 <h1 id="hero-title">Identity,<br>composed<span class="violet">.</span></h1>
 <p class="intro">A framework for building<br>identity applications in code.</p>
-<div class="actions"><a class="button primary" href="https://github.com/kevintatou/forma">Explore Forma <span aria-hidden="true">↗</span></a><a class="button quiet" href="#idea">Meet the framework <span aria-hidden="true">↓</span></a></div>
+<div class="actions"><a class="button primary" href="https://github.com/kevintatou/forma">Explore Forma <span aria-hidden="true">↗</span></a><a class="button quiet" href="#examples">Meet the framework <span aria-hidden="true">↓</span></a></div>
 
 </div>
 <div class="hero-art" aria-hidden="true"><img src="/assets/forma-flow.svg" alt="" width="1000" height="700"></div>
@@ -39,6 +39,27 @@
 <article><span class="number">02 /</span><h3>Compose the pieces.</h3><p>Reuse components and shape them around your requirements.</p></article>
 <article><span class="number">03 /</span><h3>Run it your way.</h3><p>Designed for your infrastructure, on-premises or in the cloud.</p></article>
 </div>
+</section>
+<section class="examples wrap" id="examples" aria-labelledby="examples-title">
+<div class="examples-heading"><div><p class="eyebrow">A look ahead / Rust</p><h2 id="examples-title">Identity, in your code.</h2></div><p>One application. Reusable components.<br>Illustrative API &mdash; not yet available.</p></div>
+<div class="examples-list">
+<article class="example"><div><span class="number">01 / Authentication</span><h3>Compose a sign-in flow.</h3><p>Combine authentication methods with your own business logic.</p></div><div class="snippet"><div class="snippet-label">main.rs <span>API concept</span></div><pre tabindex="0" aria-label="Illustrative Rust authentication flow"><code><span class="kw">let</span> login = Flow::new()
+    .then(password)
+    .then_if(needs_mfa, totp);</code></pre></div></article>
+<article class="example"><div><span class="number">02 / Enrichment</span><h3>Make claims your own.</h3><p>Fetch application data using your existing services.</p></div><div class="snippet"><div class="snippet-label">claims.rs <span>API concept</span></div><pre tabindex="0" aria-label="Illustrative Rust claim enrichment"><code><span class="kw">async fn</span> membership(
+    user: &amp;User, api: &amp;CustomerApi,
+) -&gt; Result&lt;Claim&gt; {
+    <span class="kw">let</span> tier = api.tier(user.id()).await?;
+    Ok(Claim::new(<span class="str">"membership"</span>, tier))
+}</code></pre></div></article>
+<article class="example"><div><span class="number">03 / Authorization</span><h3>Express what is allowed.</h3><p>Compose testable policies without a separate policy language.</p></div><div class="snippet"><div class="snippet-label">policy.rs <span>API concept</span></div><pre tabindex="0" aria-label="Illustrative Rust authorization policy"><code><span class="kw">let</span> admin = all_of([
+    active_account,
+    has_admin_role,
+]);
+
+client.allow_scope(<span class="str">"admin"</span>, admin);</code></pre></div></article>
+</div>
+<p class="examples-foot"><span class="dot" aria-hidden="true"></span> Designed around OpenTelemetry: correlated traces, logs and metrics, without blocking identity operations.</p>
 </section>
 <section class="development wrap" id="development" aria-labelledby="development-title">
 <div class="development-note"><div><p class="eyebrow">Where we are</p><h2 id="development-title">Taking shape.</h2><p>In specification and research. No runtime yet.<br>Rust first. Java SDK planned.</p></div><a class="button primary" href="https://github.com/kevintatou/forma">Follow on GitHub <span aria-hidden="true">↗</span></a></div>
