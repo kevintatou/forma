@@ -301,3 +301,157 @@ async fn protected_claim_collision_is_rejected_by_candidate_signer() {
     );
     assert!(result.is_err(), "issuer must not be overwritten");
 }
+
+fn verify_claims(tokens: &TokenManager, token: &str) -> Value {
+    let jwk = tokens.public_jwk().expect("public key");
+    let key = DecodingKey::from_rsa_components(
+        jwk.n.as_deref().expect("public modulus"),
+        jwk.e.as_deref().expect("public exponent"),
+    )
+    .expect("key");
+    let mut validation = Validation::new(Algorithm::RS256);
+    validation.set_issuer(&[ISSUER]);
+    validation.set_audience(&[CLIENT]);
+    validation.set_required_spec_claims(&["iss", "sub", "aud", "exp"]);
+    validation.leeway = 0;
+    decode::<Value>(token, &key, &validation)
+        .expect("public-key verification")
+        .claims
+}
+
+/// Characterization: arbitrary identity attributes are not top-level claims
+/// and unknown attributes are not automatically scoped or redacted.
+#[tokio::test]
+async fn default_grant_attribute_visibility_is_not_a_claims_contract() {
+    let mut f = Fixture::new().await;
+    let mut user = identity(synthetic_login());
+    user.attributes.insert("membership".into(), "gold".into());
+    user.attributes.insert("internal_fixture_marker".into(), "synthetic-only".into());
+    let outcome = handle_authorize(request(), user, &f.config, f.store.as_mut()).await;
+    let AuthorizeOutcome::Redirect(location) = outcome else {
+        panic!("expected successful redirect");
+    };
+    let url = Url::parse(&location).expect("redirect");
+    let code = url.query_pairs().find(|(k, _)| k == "code").expect("code").1;
+    let response = f.exchange(&code, CLIENT, REDIRECT, Some(VERIFIER)).await
+        .ok().expect("valid exchange");
+    for token in [&response.access_token, response.id_token.as_ref().expect("ID token")] {
+        let claims = verify_claims(&f.tokens, token);
+        assert!(claims.get("membership").is_none(), "upstream does not promote arbitrary attributes");
+        assert_eq!(claims["identity"]["attributes"]["membership"], "gold");
+        assert_eq!(claims["identity"]["attributes"]["internal_fixture_marker"], "synthetic-only");
+    }
+}
+
+/// A tiny app-owned contract; the developer never sees the candidate's JWT types.
+struct Membership(String);
+
+fn merge_membership(
+    extra: &mut HashMap<String, Value>,
+    claim_name: &str,
+    membership: &Membership,
+) -> Result<(), &'static str> {
+    // The test adapter exposes only an explicit, non-reserved claim.
+    if claim_name != "membership" || extra.contains_key(claim_name) {
+        return Err("unapproved or duplicate claim");
+    }
+    extra.insert(claim_name.into(), json!(membership.0));
+    Ok(())
+}
+
+fn ttl_before(original_exp: usize) -> Result<u64, &'static str> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).map_err(|_| "clock")?.as_secs();
+    // Bound lifetime and verify the resulting exp after signing, even if a
+    // scheduler pause crosses the time boundary. Fail closed near expiry.
+    let ttl = (original_exp as u64).checked_sub(now).ok_or("expired")?;
+    let ttl = ttl.checked_sub(1).ok_or("expired")?;
+    if ttl == 0 { return Err("expired"); }
+    Ok(ttl)
+}
+
+/// Diagnostic post-processing route: only after the actual upstream grant
+/// passed. No code consumption, client checks or PKCE logic is duplicated.
+/// Deliberately limited to the public-client, no-refresh, no-DPoP test shape.
+/// This signs a second token, so it is NOT a recommended production hook.
+fn decorate_valid_access_token(
+    tokens: &TokenManager,
+    original: &str,
+    membership: &Membership,
+    claim_name: &str,
+) -> Result<String, &'static str> {
+    let claims = tokens.validate_token(original, Some(CLIENT)).map_err(|_| "invalid original")?;
+    let header = decode_header(original).map_err(|_| "invalid header")?;
+    if header.typ.as_deref() != Some("at+jwt")
+        || claims.extra.get("client_id").and_then(Value::as_str) != Some(CLIENT)
+        || claims.extra.contains_key("cnf")
+    { return Err("unsupported token shape"); }
+    let mut extra = claims.extra;
+    merge_membership(&mut extra, claim_name, membership)?;
+    extra.insert("jti".into(), json!(claims.jti.ok_or("missing jti")?));
+    let ttl = ttl_before(claims.exp)?;
+    let token = tokens.issue_access_token(
+        claims.iss.as_deref().ok_or("issuer")?,
+        claims.identity.ok_or("identity")?,
+        CLIENT,
+        claims.aud.ok_or("audience")?,
+        ttl,
+        claims.scope,
+        extra,
+    ).map_err(|_| "signing failed")?;
+    let signed = tokens.validate_token(&token, Some(CLIENT)).map_err(|_| "invalid decorated token")?;
+    if signed.exp > claims.exp { return Err("lifetime increased"); }
+    Ok(token)
+}
+
+fn decorate_valid_id_token(
+    tokens: &TokenManager,
+    original: &str,
+    membership: &Membership,
+) -> Result<String, &'static str> {
+    let claims = tokens.validate_token(original, Some(CLIENT)).map_err(|_| "invalid original")?;
+    let mut extra = claims.extra;
+    merge_membership(&mut extra, "membership", membership)?;
+    let nonce = extra.remove("nonce").and_then(|v| v.as_str().map(str::to_owned));
+    extra.insert("jti".into(), json!(claims.jti.ok_or("missing jti")?));
+    let ttl = ttl_before(claims.exp)?;
+    let token = tokens.issue_id_token_with_extra(
+        claims.identity.ok_or("identity")?,
+        CLIENT,
+        nonce,
+        ttl,
+        extra,
+    ).map_err(|_| "signing failed")?;
+    let signed = tokens.validate_token(&token, Some(CLIENT)).map_err(|_| "invalid decorated token")?;
+    if signed.exp > claims.exp { return Err("lifetime increased"); }
+    Ok(token)
+}
+
+#[tokio::test]
+async fn delegated_grant_can_remint_custom_top_level_claims_without_reimplementing_pkce() {
+    let mut f = Fixture::new().await;
+    let code = f.code().await;
+    let original = f.exchange(&code, CLIENT, REDIRECT, Some(VERIFIER)).await
+        .ok().expect("valid exchange");
+    assert!(original.refresh_token.is_none(), "probe only supports no-refresh grants");
+    let membership = Membership("gold".into());
+    let access = decorate_valid_access_token(&f.tokens, &original.access_token, &membership, "membership")
+        .expect("decorated access token");
+    let original_id = original.id_token.as_ref().expect("ID token");
+    let id = decorate_valid_id_token(&f.tokens, original_id, &membership)
+        .expect("decorated ID token");
+    for (before, after) in [(&original.access_token, &access), (original_id, &id)] {
+        let before = verify_claims(&f.tokens, before);
+        let after = verify_claims(&f.tokens, after);
+        assert_eq!(after["membership"], "gold");
+        for name in ["iss", "sub", "aud", "jti", "scope", "client_id", "nonce", "identity"] {
+            assert_eq!(before.get(name), after.get(name), "changed protected field {name}");
+        }
+        assert!(after["exp"].as_u64().unwrap() <= before["exp"].as_u64().unwrap());
+    }
+    assert_eq!(decode_header(&access).unwrap().typ.as_deref(), Some("at+jwt"));
+    assert_eq!(verify_claims(&f.tokens, &id)["nonce"], NONCE);
+    assert!(decorate_valid_access_token(&f.tokens, &original.access_token, &membership, "iss").is_err());
+    assert!(decorate_valid_access_token(&f.tokens, &access, &membership, "membership").is_err());
+    rejected(f.exchange(&code, CLIENT, REDIRECT, Some(VERIFIER)).await);
+}
