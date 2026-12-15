@@ -1,0 +1,60 @@
+name: Protocol candidate preflight
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/protocol-preflight.yml'
+      - 'experiments/dependencies/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - crate: authkestra-op
+            version: '0.15.3'
+          - crate: oauth-as
+            version: '1.2.0'
+    env:
+      CANDIDATE: ${{ matrix.crate }}
+      VERSION: ${{ matrix.version }}
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Record environment and inspect candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          {
+            date -u
+            uname -a
+            lscpu
+            free -m
+            rustc -Vv
+            cargo -V
+          } | tee evidence/environment.txt
+          cargo info "${CANDIDATE}@${VERSION}" 2>&1 | tee evidence/candidate.txt
+      - name: Resolve pinned dependency and inspect graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo new --lib --vcs none probe
+          cd probe
+          printf '\n%s = "=%s"\n' "$CANDIDATE" "$VERSION" >> Cargo.toml
+          cargo generate-lockfile
+          cp Cargo.lock ../evidence/
+          cp Cargo.toml ../evidence/
+          cargo metadata --locked --format-version 1 > ../evidence/metadata.json
+          cargo tree --locked -e features > ../evidence/features.txt
+          cargo check --locked 2>&1 | tee ../evidence/check.txt
+      - name: Retain preflight evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: preflight-${{ matrix.crate }}
+          path: evidence/
+          retention-days: 14
