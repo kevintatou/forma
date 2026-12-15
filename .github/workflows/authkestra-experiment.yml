@@ -47,4 +47,6 @@ jobs:
           persist-credentials: false
       - run: cargo install cargo-deny --version 0.20.2 --locked
       - name: Check candidate against Forma's existing dependency policy
-        run: cargo deny --locked check --config ../../../deny.toml
+        run: |
+          cp ../../../deny.toml deny.toml
+          cargo deny --locked check
