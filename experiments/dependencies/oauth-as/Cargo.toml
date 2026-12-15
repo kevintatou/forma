@@ -1,0 +1,11 @@
+[package]
+name = "forma-oauth-as-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dev-dependencies]
+oauth-as = "=1.2.0"
+tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "time"] }
