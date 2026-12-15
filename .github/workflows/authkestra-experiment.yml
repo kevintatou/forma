@@ -1,0 +1,42 @@
+name: Authkestra protocol experiment
+on:
+  pull_request:
+    paths:
+      - 'experiments/dependencies/authkestra/**'
+      - '.github/workflows/authkestra-experiment.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  handler-tests:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: experiments/dependencies/authkestra
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Record environment
+        run: rustc -Vv && cargo -V && openssl version
+      - name: Resolve first experiment lockfile
+        run: |
+          set -euo pipefail
+          if [ ! -f Cargo.lock ]; then
+            cargo generate-lockfile
+          fi
+          cargo tree --locked -e features > dependency-tree.txt
+      - name: Execute candidate handler tests
+        run: cargo test --locked
+      - name: Retain dependency evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: authkestra-handler-evidence
+          path: |
+            experiments/dependencies/authkestra/Cargo.lock
+            experiments/dependencies/authkestra/dependency-tree.txt
+          retention-days: 14
