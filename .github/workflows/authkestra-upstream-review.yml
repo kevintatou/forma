@@ -7,6 +7,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: authkestra-upstream-review-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   upstream-checks:
     strategy:
@@ -20,6 +23,7 @@ jobs:
     defaults:
       run:
         working-directory: upstream-src
+        shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -33,6 +37,7 @@ jobs:
           path: upstream-src
       - name: Record upstream source and check tools
         run: |
+          mkdir -p review-evidence
           git rev-parse HEAD
           rustup component add rustfmt clippy llvm-tools-preview
           rustc -Vv
@@ -58,24 +63,35 @@ jobs:
           fi
       - name: Required format check
         if: steps.prepare.outcome == 'success' && !cancelled()
-        run: cargo fmt --all -- --check
+        run: cargo fmt --all -- --check 2>&1 | tee review-evidence/fmt.log
       - name: Required Clippy
         if: steps.prepare.outcome == 'success' && !cancelled()
-        run: cargo clippy --workspace --all-features -- -D warnings
+        run: cargo clippy --workspace --all-features -- -D warnings 2>&1 | tee review-evidence/clippy.log
+      - name: Retain lint diagnostics immediately
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: upstream-lint-${{ matrix.candidate }}
+          path: upstream-src/review-evidence/*.log
+          retention-days: 14
       - name: Required full workspace tests
         if: steps.prepare.outcome == 'success' && !cancelled()
-        run: cargo test --workspace --all-features
+        run: cargo test --workspace --all-features 2>&1 | tee review-evidence/tests.log
+      - name: Retain test diagnostics immediately
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: upstream-tests-${{ matrix.candidate }}
+          path: upstream-src/review-evidence/tests.log
+          retention-days: 14
       - name: Required coverage
         if: steps.prepare.outcome == 'success' && !cancelled()
         run: |
-          cargo install cargo-llvm-cov --locked
-          cargo llvm-cov --version
-          cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info --fail-under-lines 84
+          { cargo install cargo-llvm-cov --locked && cargo llvm-cov --version && cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info --fail-under-lines 84; } 2>&1 | tee review-evidence/coverage.log
       - name: Required upstream dependency policy
         if: steps.prepare.outcome == 'success' && !cancelled()
         run: |
-          cargo install cargo-deny --version 0.20.2 --locked
-          cargo deny check
+          { cargo install cargo-deny --version 0.20.2 --locked && cargo deny check; } 2>&1 | tee review-evidence/deny.log
       - name: Record exact resulting patch and lock
         if: steps.prepare.outcome == 'success' && !cancelled()
         run: |
