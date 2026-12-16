@@ -25,6 +25,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo build --workspace --all-targets --all-features --locked
       - run: cargo test --workspace --all-features --locked
+      - name: Smoke-run native application example
+        run: cargo run --locked -p forma --example local_application
       - run: cargo doc --workspace --all-features --no-deps --locked
         env:
           RUSTDOCFLAGS: "-D warnings"
