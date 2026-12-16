@@ -1,0 +1,406 @@
+diff --git a/crates/authkestra-op/src/store.rs b/crates/authkestra-op/src/store.rs
+--- a/crates/authkestra-op/src/store.rs
++++ b/crates/authkestra-op/src/store.rs
+@@ -8,6 +8,18 @@
+ use chrono::{DateTime, Utc};
+ use std::sync::Arc;
+ 
++/// Experimental token-kind-separated extra claims, calculated before issuance.
++#[derive(Default)]
++pub struct PreSignClaims {
++    pub access: std::collections::HashMap<String, serde_json::Value>,
++    pub id: std::collections::HashMap<String, serde_json::Value>,
++}
++
++/// Claim provider receives only validated subject, client, and granted scope.
++pub type PreSignHook = Arc<dyn Fn(String, String, String) ->
++    std::pin::Pin<Box<dyn std::future::Future<Output = Result<PreSignClaims, ()>> + Send>>
++    + Send + Sync>;
++
+ /// A unified store for all OpenID Provider state.
+ /// This supertrait aggregates `ClientStore`, `AuthorizationCodeStore`,
+ /// `RefreshTokenStore`, and `DeviceCodeStore`.
+@@ -74,6 +86,12 @@
+         None
+     }
+ 
++    /// Optional async hook for the validated authorization-code grant only.
++    async fn pre_sign_claims(&mut self, _subject: &str, _client: &str, _scope: &str)
++        -> Result<PreSignClaims, ()> {
++        Ok(PreSignClaims::default())
++    }
++
+     /// Handle a custom grant type request during token exchange.
+     ///
+     /// By default, this returns an `unsupported_grant_type` error.
+@@ -326,6 +344,7 @@
+     assertions: J,
+     dpop_replays: P,
+     dpop_nonces: Option<Arc<DpopNonces>>,
++    pre_sign_hook: Option<PreSignHook>,
+ }
+ 
+ #[async_trait::async_trait]
+@@ -339,6 +358,14 @@
+     P: DpopReplayStore,
+     Self: Send + Sync,
+ {
++    async fn pre_sign_claims(&mut self, subject: &str, client: &str, scope: &str)
++        -> Result<PreSignClaims, ()> {
++        match &self.pre_sign_hook {
++            Some(hook) => hook(subject.to_owned(), client.to_owned(), scope.to_owned()).await,
++            None => Ok(PreSignClaims::default()),
++        }
++    }
++
+     async fn record_client_assertion_jti(
+         &mut self,
+         jti: &str,
+@@ -373,6 +400,7 @@
+             assertions: NoClientAssertionStore::default(),
+             dpop_replays: NoDpopReplayStore::default(),
+             dpop_nonces: None,
++            pre_sign_hook: None,
+         }
+     }
+ }
+@@ -400,6 +428,7 @@
+             assertions,
+             dpop_replays: self.dpop_replays,
+             dpop_nonces: self.dpop_nonces,
++            pre_sign_hook: self.pre_sign_hook,
+         }
+     }
+ 
+@@ -426,9 +455,16 @@
+             assertions: self.assertions,
+             dpop_replays,
+             dpop_nonces: self.dpop_nonces,
++            pre_sign_hook: self.pre_sign_hook,
+         }
+     }
+ 
++    /// Install the experimental claims hook on this store handle.
++    pub fn with_pre_sign_hook(mut self, hook: PreSignHook) -> Self {
++        self.pre_sign_hook = Some(hook);
++        self
++    }
++
+     /// Requires every DPoP proof presented at `/token` to carry a nonce from `nonces`
+     /// (RFC 9449 §8). Off until called.
+     ///
+diff --git a/crates/authkestra-op/src/handlers/token.rs b/crates/authkestra-op/src/handlers/token.rs
+--- a/crates/authkestra-op/src/handlers/token.rs
++++ b/crates/authkestra-op/src/handlers/token.rs
+@@ -1290,6 +1290,16 @@
+     let mut extra = crate::amr_acr::amr_acr_extra_claims(&auth_code.identity);
+     merge_dpop_cnf(&mut extra, req.dpop_jkt.as_deref());
+ 
++    // Both maps are prepared and validated before the first signature.
++    let claims = op_store.pre_sign_claims(
++        &auth_code.identity.external_id, &client_id, &auth_code.scope,
++    ).await.map_err(|_| TokenErrorResponse {
++        error: "server_error".into(), error_description: "Claim enrichment failed".into(),
++    })?;
++    let mut id_extra = crate::amr_acr::id_token_extra_claims(&auth_code.identity, &sanitized_identity);
++    merge_pre_sign_claims(&mut extra, claims.access)?;
++    merge_pre_sign_claims(&mut id_extra, claims.id)?;
++
+     let access_token = match tokens.issue_access_token(
+         access_token_issuer(tokens, config),
+         sanitized_identity.clone(),
+@@ -1310,8 +1320,6 @@
+     };
+ 
+     let id_token = if has_scope(&auth_code.scope, "openid") {
+-        let id_extra =
+-            crate::amr_acr::id_token_extra_claims(&auth_code.identity, &sanitized_identity);
+         match tokens.issue_id_token_with_extra(
+             sanitized_identity,
+             &client_id,
+@@ -1377,6 +1385,24 @@
+     })
+ }
+ 
++// Experimental boundary: engine-owned protocol claims cannot be decorated.
++fn merge_pre_sign_claims(
++    target: &mut HashMap<String, serde_json::Value>,
++    proposed: HashMap<String, serde_json::Value>,
++) -> Result<(), TokenErrorResponse> {
++    const RESERVED: &[&str] = &["iss", "sub", "aud", "exp", "nbf", "iat", "jti",
++        "scope", "client_id", "nonce", "cnf", "identity", "azp", "auth_time",
++        "acr", "amr", "at_hash", "c_hash", "s_hash", "sid", "act", "may_act",
++        "typ", "token_type", "sub_jwk"];
++    if proposed.keys().any(|k| k.is_empty() || RESERVED.contains(&k.as_str()) || target.contains_key(k)) {
++        return Err(TokenErrorResponse {
++            error: "server_error".into(), error_description: "Protected or duplicate claim".into(),
++        });
++    }
++    target.extend(proposed);
++    Ok(())
++}
++
+ /// Merges a DPoP `cnf.jkt` confirmation member (RFC 9449 §6.1) into an
+ /// `extra` claims map, preserving whatever the `cnf` object already holds.
+ ///
+diff --git a/crates/authkestra-op/tests/pre_sign_claims.rs b/crates/authkestra-op/tests/pre_sign_claims.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/authkestra-op/tests/pre_sign_claims.rs
+@@ -0,0 +1,256 @@
++use authkestra_engine::{
++    auth::state::Identity,
++    store::{KvStore, memory::MemoryStore},
++    token::TokenManager,
++};
++use authkestra_op::{
++    ClientRegistration, GrantType, OpConfig, OpStore,
++    handlers::{
++        AuthorizeOutcome, AuthorizeRequest, TokenErrorResponse,
++        TokenRequest, TokenResponse, handle_authorize, handle_token,
++    },
++    store::CompositeOpStore,
++};
++use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
++use serde_json::{Value, json};
++use std::{collections::HashMap, process::Command, time::Duration};
++use url::Url;
++
++const ISSUER: &str = "https://issuer.example.test";
++const CLIENT: &str = "forma-demo";
++const OTHER: &str = "other-demo";
++const REDIRECT: &str = "https://client.example.test/callback";
++const STATE: &str = "synthetic-state";
++const NONCE: &str = "synthetic-nonce";
++const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
++const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
++
++/// Forma-owned input boundary: no Authkestra types in the application component.
++struct AuthenticatedUser {
++    subject: String,
++}
++
++fn synthetic_login() -> AuthenticatedUser {
++    AuthenticatedUser {
++        subject: "synthetic-user".into(),
++    }
++}
++
++fn identity(user: AuthenticatedUser) -> Identity {
++    Identity {
++        provider_id: "forma-fixture".into(),
++        external_id: user.subject,
++        email: None,
++        username: None,
++        attributes: HashMap::new(),
++    }
++}
++
++struct Fixture {
++    config: OpConfig,
++    store: Box<dyn OpStore>,
++    tokens: TokenManager,
++}
++
++impl Fixture {
++    async fn new_with_hook(issuer: &str, redirect: &str, hook: Option<authkestra_op::store::PreSignHook>) -> Self {
++        let clients = MemoryStore::<ClientRegistration>::new();
++        for client_id in [CLIENT, OTHER] {
++            #[allow(deprecated)]
++            let registration = ClientRegistration {
++                client_id: client_id.into(),
++                client_secret_hash: None,
++                redirect_uris: vec![redirect.into()],
++                grant_types: vec![GrantType::AuthorizationCode],
++                scopes: vec!["openid".into(), "profile".into()],
++                require_pkce: true,
++                allowed_audiences: vec![],
++                token_endpoint_auth_method: None,
++                jwks: None,
++            };
++            assert!(
++                clients
++                    .set(client_id, registration, Duration::from_secs(3600))
++                    .await
++                    .is_ok(),
++                "register synthetic client"
++            );
++        }
++        let store = CompositeOpStore::new(
++            clients,
++            MemoryStore::<authkestra_op::code::AuthorizationCode>::new(),
++            MemoryStore::<authkestra_op::refresh::RefreshToken>::new(),
++            MemoryStore::<authkestra_op::device::DeviceCodeSession>::new(),
++        );
++        let store = match hook {
++            Some(hook) => store.with_pre_sign_hook(hook),
++            None => store,
++        };
++        let config = OpConfig {
++            issuer: issuer.into(),
++            scopes_supported: vec!["openid".into(), "profile".into(), "admin".into()],
++            response_types_supported: vec!["code".into()],
++            grant_types_supported: vec!["authorization_code".into()],
++            id_token_signing_alg: "RS256".into(),
++            authorization_code_ttl_secs: 60,
++            access_token_ttl_secs: 300,
++            device_code_ttl_secs: 600,
++            token_exchange_enabled: false,
++        };
++        // Ephemeral test key, never written to disk or printed.
++        let key = Command::new("openssl")
++            .args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"])
++            .output()
++            .expect("OpenSSL available");
++        assert!(key.status.success(), "generate fixture signing key");
++        let tokens = TokenManager::new_asymmetric(
++            &key.stdout,
++            Some(issuer.into()),
++            Some("ephemeral-test-key".into()),
++        )
++        .expect("construct token manager");
++        Self {
++            config,
++            store: Box::new(store),
++            tokens,
++        }
++    }
++
++    async fn authorize(&mut self, req: AuthorizeRequest) -> AuthorizeOutcome {
++        handle_authorize(
++            req,
++            identity(synthetic_login()),
++            &self.config,
++            self.store.as_mut(),
++        )
++        .await
++    }
++
++    async fn code(&mut self) -> String {
++        let outcome = self.authorize(request()).await;
++        let AuthorizeOutcome::Redirect(location) = outcome else {
++            panic!("expected successful redirect");
++        };
++        let url = Url::parse(&location).expect("valid redirect location");
++        assert_eq!(url.origin(), Url::parse(REDIRECT).unwrap().origin());
++        assert_eq!(url.path(), "/callback");
++        let parameters: HashMap<_, _> = url.query_pairs().into_owned().collect();
++        assert_eq!(parameters.get("state").map(String::as_str), Some(STATE));
++        assert!(!parameters.contains_key("error"), "unexpected authorization error");
++        parameters.get("code").expect("authorization code").clone()
++    }
++
++    async fn exchange(
++        &mut self,
++        code: &str,
++        client: &str,
++        redirect: &str,
++        verifier: Option<&str>,
++    ) -> Result<TokenResponse, TokenErrorResponse> {
++        let mut req = TokenRequest::new("authorization_code".into());
++        req.code = Some(code.into());
++        req.client_id = Some(client.into());
++        req.redirect_uri = Some(redirect.into());
++        req.code_verifier = verifier.map(str::to_owned);
++        handle_token(req, None, &self.config, self.store.as_mut(), &self.tokens).await
++    }
++}
++
++fn request() -> AuthorizeRequest {
++    serde_json::from_value(json!({
++        "client_id": CLIENT,
++        "redirect_uri": REDIRECT,
++        "response_type": "code",
++        "scope": "openid profile",
++        "state": STATE,
++        "code_challenge": CHALLENGE,
++        "code_challenge_method": "S256",
++        "nonce": NONCE
++    }))
++    .expect("synthetic authorization request")
++}
++
++fn rejected(result: Result<TokenResponse, TokenErrorResponse>) {
++    match result {
++        Err(err) => assert_eq!(err.error, "invalid_grant"),
++        Ok(_) => panic!("invalid grant unexpectedly issued tokens"),
++    }
++}
++
++fn verify_claims(tokens: &TokenManager, token: &str) -> Value {
++    let jwk = tokens.public_jwk().expect("public key");
++    let key = DecodingKey::from_rsa_components(
++        jwk.n.as_deref().expect("public modulus"),
++        jwk.e.as_deref().expect("public exponent"),
++    )
++    .expect("key");
++    let mut validation = Validation::new(Algorithm::RS256);
++    validation.set_issuer(&[ISSUER]);
++    validation.set_audience(&[CLIENT]);
++    validation.set_required_spec_claims(&["iss", "sub", "aud", "exp"]);
++    validation.leeway = 0;
++    decode::<Value>(token, &key, &validation)
++        .expect("public-key verification")
++        .claims
++}
++
++
++#[tokio::test]
++async fn presign_hook_runs_only_after_validation_and_keeps_token_kinds_separate() {
++    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
++    use authkestra_op::store::{PreSignClaims, PreSignHook};
++    let calls = Arc::new(AtomicUsize::new(0));
++    let count = calls.clone();
++    let hook: PreSignHook = Arc::new(move |subject, client, scope| {
++        let count = count.clone();
++        Box::pin(async move {
++            count.fetch_add(1, Ordering::SeqCst);
++            tokio::task::yield_now().await;
++            assert_eq!(subject, "synthetic-user");
++            assert_eq!(client, CLIENT);
++            assert_eq!(scope, "openid profile");
++            Ok(PreSignClaims {
++                access: HashMap::from([("membership".into(), json!("gold"))]),
++                id: HashMap::from([("display_tier".into(), json!("gold"))]),
++            })
++        })
++    });
++    let mut f = Fixture::new_with_hook(ISSUER, REDIRECT, Some(hook)).await;
++    let wrong = f.code().await;
++    rejected(f.exchange(&wrong, CLIENT, REDIRECT, Some("incorrect-verifier")).await);
++    assert_eq!(calls.load(Ordering::SeqCst), 0);
++    let code = f.code().await;
++    let response = f.exchange(&code, CLIENT, REDIRECT, Some(VERIFIER)).await.ok().expect("valid exchange");
++    let access = verify_claims(&f.tokens, &response.access_token);
++    let id = verify_claims(&f.tokens, response.id_token.as_ref().unwrap());
++    assert_eq!(access["membership"], "gold");
++    assert!(access.get("display_tier").is_none());
++    assert_eq!(id["display_tier"], "gold");
++    assert!(id.get("membership").is_none());
++    assert_eq!(id["nonce"], NONCE);
++    assert_eq!(access["sub"], "synthetic-user");
++    assert_eq!(access["client_id"], CLIENT);
++    assert_eq!(calls.load(Ordering::SeqCst), 1);
++    rejected(f.exchange(&code, CLIENT, REDIRECT, Some(VERIFIER)).await);
++    assert_eq!(calls.load(Ordering::SeqCst), 1);
++}
++
++#[tokio::test]
++async fn presign_hook_errors_and_reserved_claim_collisions_fail_closed() {
++    use std::sync::Arc;
++    use authkestra_op::store::{PreSignClaims, PreSignHook};
++    for reserved in [None, Some("iss"), Some("cnf"), Some("nonce"), Some("amr"), Some("client_id")] {
++        let hook: PreSignHook = Arc::new(move |_, _, _| Box::pin(async move {
++            let Some(name) = reserved else { return Err(()); };
++            Ok(PreSignClaims {
++                access: HashMap::from([("membership".into(), json!("gold"))]),
++                id: HashMap::from([(name.into(), json!("forbidden"))]),
++            })
++        }));
++        let mut f = Fixture::new_with_hook(ISSUER, REDIRECT, Some(hook)).await;
++        let code = f.code().await;
++        let result = f.exchange(&code, CLIENT, REDIRECT, Some(VERIFIER)).await;
++        assert_eq!(result.err().expect("must not return tokens").error, "server_error");
++        rejected(f.exchange(&code, CLIENT, REDIRECT, Some(VERIFIER)).await);
++    }
++}
