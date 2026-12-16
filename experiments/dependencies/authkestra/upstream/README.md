@@ -67,8 +67,8 @@ error types, ownership of the hook (store vs separate provider), formatting,
 documentation, reserved-name policy, timeout/cancellation behavior,
 concurrent redemption, invalid client/redirect/scope checks, and whether to
 extend to refresh/device/token exchange in subsequent PRs. The patch only
-covers the authorization-code grant. In particular it uses a minimal
-experimental unit error and callback shape, not a finalized published API.
+covers the authorization-code grant. The review draft now uses a documented, typed provider error and a named
+future type alias; the callback shape is not a finalized published API.
 No runtime hook should expose secrets, arbitrary protocol state, signing
 keys or unsigned tokens to the app.
 
@@ -78,8 +78,11 @@ In a clean clone of upstream, check out the release commit above and create
 one branch for each patch. Apply only that patch using `git apply --check`
 followed by `git apply`. The two patches were constructed from upstream
 source and the existing verified experiment; source hunk reconstruction was
-checked against the originals. No upstream full-suite or lint pass is
-claimed for the assembled patches. Use the upstream toolchain, refresh the
+checked against the originals. The first upstream review run passed formatting and baseline/RSA Clippy;
+the claim-hook Clippy and baseline/full workspace tests failed. Job logs
+were not retrievable; the revised draft proactively removes lint-prone
+unit errors/type complexity, documents public fields and adds sanitized
+tracing. The rerun retains logs at each gate. No full-suite pass is claimed. Use the upstream toolchain, refresh the
 lock only as needed and run upstream CI before opening ready-for-review PRs.
 
 Forma evidence and decision:
