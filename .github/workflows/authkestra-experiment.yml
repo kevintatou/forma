@@ -52,3 +52,23 @@ jobs:
         run: |
           cp ../../../deny.toml deny.toml
           cargo deny --locked check
+  rsa-upgrade-probe:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: experiments/dependencies/authkestra
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-deny --version 0.20.2 --locked
+      - name: Test isolated RSA migration and audit
+        run: CARGO_TARGET_DIR="$PWD/target" python3 rsa_upgrade_probe.py
+      - name: Retain migration evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: authkestra-rsa-migration-evidence
+          path: experiments/dependencies/authkestra/rsa-evidence/
+          retention-days: 14
