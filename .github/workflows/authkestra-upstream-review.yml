@@ -20,6 +20,11 @@ jobs:
     timeout-minutes: 90
     env:
       CARGO_TERM_COLOR: never
+      # Bound disk usage; coverage mapping is emitted independently of DWARF.
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
     defaults:
       run:
         working-directory: upstream-src
@@ -43,6 +48,10 @@ jobs:
           rustc -Vv
           cargo -V
           docker info --format '{{.ServerVersion}}'
+          df -h .
+          # Hosted Linux runners ship SDKs not used by this Rust workspace.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h .
       - name: Apply independent review patch
         id: prepare
         env:
@@ -74,6 +83,11 @@ jobs:
           name: upstream-lint-${{ matrix.candidate }}
           path: upstream-src/review-evidence/*.log
           retention-days: 14
+      - name: Reclaim Clippy build space
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: |
+          cargo clean
+          df -h .
       - name: Required full workspace tests
         if: steps.prepare.outcome == 'success' && !cancelled()
         run: cargo test --workspace --all-features 2>&1 | tee review-evidence/tests.log
@@ -84,10 +98,20 @@ jobs:
           name: upstream-tests-${{ matrix.candidate }}
           path: upstream-src/review-evidence/tests.log
           retention-days: 14
+      - name: Reclaim test build space
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: |
+          cargo clean
+          df -h .
       - name: Required coverage
         if: steps.prepare.outcome == 'success' && !cancelled()
         run: |
           { cargo install cargo-llvm-cov --locked && cargo llvm-cov --version && cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info --fail-under-lines 84; } 2>&1 | tee review-evidence/coverage.log
+      - name: Reclaim coverage build space
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: |
+          cargo clean
+          df -h .
       - name: Required upstream dependency policy
         if: steps.prepare.outcome == 'success' && !cancelled()
         run: |
