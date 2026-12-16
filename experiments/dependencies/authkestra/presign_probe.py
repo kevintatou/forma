@@ -18,7 +18,7 @@ def once(s, old, new):
 metadata = json.loads(run("cargo", "metadata", "--locked", "--format-version", "1",
                           capture_output=True).stdout)
 package, = (p for p in metadata["packages"] if p["name"] == "authkestra-op")
-assert package["version"] == "0.15.3"
+assert package["version"] == "0.16.0"
 with tempfile.TemporaryDirectory(prefix="forma-presign-") as work:
     work = pathlib.Path(work)
     upstream = work / "authkestra-op"

@@ -1,12 +1,14 @@
-# Authkestra OP feasibility probe (phase 1)
-Part of #10. Candidate: authkestra-op 0.15.3, source tag authkestra-op-v0.15.3. This is deliberately separate from the production workspace. Run with Rust 1.100.1, Cargo and OpenSSL available.
+# Authkestra protocol feasibility probe
 
-The first slice calls the candidate's actual protocol handlers against its in-memory stores. It tests authorization, PKCE, token exchange, redirect/client binding, replay, expiry, scope checks, metadata/JWKS construction and verification via the public RSA key. The login result crosses a tiny Forma-owned subject boundary. No listener, browser, real users, credentials or runtime dependency selection. The verifier uses jsonwebtoken, also used upstream; this is separately configured public-key validation, not an independent crypto implementation.
+Part of #10. Current experimental candidate: Authkestra OP/engine 0.16.0, jsonwebtoken 12.0.0, url 2.5.9. Not a selected production dependency. Run with the pinned Rust toolchain, OpenSSL, curl, Chrome, and Python 3.11+.
 
 ```sh
 cargo test --locked
+CARGO_TARGET_DIR="$PWD/target" python3 presign_probe.py
 ```
 
-The first CI run passed all seven tests. See [results.md](results.md). Its generated lockfile is committed and CI now uses locked resolution. Exact direct dependency pins are provisional; do not silently select different versions if resolution fails.
+The first command exercises the actual unmodified candidate (11 tests, including synthetic HTTP and browser verification). The second copies the exact published OP source into a temporary directory, applies a guarded experimental pre-sign hook, checks unchanged registry package identities/checksums, and reruns the baseline plus two claims regressions. It is not a permanent fork or production feature.
 
-Pending after this slice: independent HTTP/browser verification (including discovered endpoints), meaningful custom claim injection through the authorization-code grant, cross-provider semantic contracts, advisory/license gate, repeated benchmark, oauth-as baseline, and ADR. Source inspection suggests overriding the authorization-code grant may be necessary for arbitrary signed claims; do not classify a signer collision test as enrichment integration. No production requirements credited until the real runtime is verified.
+[Results and CI evidence](results.md) | [Proposed adapter maintenance policy](adapter-maintenance.md)
+
+Security approval remains blocked by upstream RSA 0.9.10 and unmaintained Chrono. No policy exemptions. Full protocol conformance and real authentication application verification remain pending.
