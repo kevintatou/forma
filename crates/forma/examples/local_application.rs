@@ -1,6 +1,6 @@
 use forma::{
-    ClientId, LocalApplication, LocalClient, LocalError, LoopbackRedirect,
-    SyntheticAuthentication, SyntheticContext, SyntheticIdentity,
+    ClientId, LocalApplication, LocalClient, LocalError, LoopbackRedirect, SyntheticAuthentication,
+    SyntheticContext, SyntheticIdentity,
 };
 use std::future::{Future, ready};
 

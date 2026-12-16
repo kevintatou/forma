@@ -38,7 +38,10 @@ impl SyntheticAuthentication for MockLogin {
 // These fixtures are immediately ready; no executor or busy-loop is provided.
 fn finish<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
-    match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+    match future
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
         Poll::Ready(value) => value,
         Poll::Pending => panic!("test fixture unexpectedly suspended"),
     }
@@ -107,7 +110,9 @@ fn unsupported_client_identifiers_are_rejected() {
 fn callback_construction_accepts_only_narrow_loopback_shape() {
     let address = SocketAddr::from(([127, 0, 0, 1], 8080));
     assert_eq!(
-        LoopbackRedirect::new(address, "/callback").unwrap().as_str(),
+        LoopbackRedirect::new(address, "/callback")
+            .unwrap()
+            .as_str(),
         CALLBACK
     );
     assert_eq!(
@@ -133,12 +138,7 @@ fn callback_construction_accepts_only_narrow_loopback_shape() {
             Err(LocalError::InvalidRedirect)
         );
     }
-    for value in [
-        "0.0.0.0:8080",
-        "192.0.2.1:8080",
-        "127.0.0.1:0",
-        "[::]:8080",
-    ] {
+    for value in ["0.0.0.0:8080", "192.0.2.1:8080", "127.0.0.1:0", "[::]:8080"] {
         assert_eq!(
             LoopbackRedirect::new(value.parse().unwrap(), "/callback"),
             Err(LocalError::InvalidRedirect)
