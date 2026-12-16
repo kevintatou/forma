@@ -1,0 +1,95 @@
+name: Authkestra upstream contribution review
+on:
+  pull_request:
+    paths:
+      - 'experiments/dependencies/authkestra/upstream/*.patch'
+      - '.github/workflows/authkestra-upstream-review.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream-checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: [baseline, rsa, presign]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        working-directory: upstream-src
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: forma
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Authkestra/authkestra
+          ref: d316f47fee15cdaacf08dcca6e87b559e32843bc
+          persist-credentials: false
+          path: upstream-src
+      - name: Record upstream source and check tools
+        run: |
+          git rev-parse HEAD
+          rustup component add rustfmt clippy llvm-tools-preview
+          rustc -Vv
+          cargo -V
+          docker info --format '{{.ServerVersion}}'
+      - name: Apply independent review patch
+        id: prepare
+        env:
+          CANDIDATE: ${{ matrix.candidate }}
+        run: |
+          case "$CANDIDATE" in
+            baseline) ;;
+            rsa) patch=01-rsa-runtime-upgrade.patch ;;
+            presign) patch=02-authorization-code-presign.patch ;;
+          esac
+          if [ "$CANDIDATE" != baseline ]; then
+            git apply --check "../forma/experiments/dependencies/authkestra/upstream/$patch"
+            git apply "../forma/experiments/dependencies/authkestra/upstream/$patch"
+            if [ "$CANDIDATE" = presign ]; then
+              git add -N crates/authkestra-op/tests/pre_sign_claims.rs
+            fi
+            cargo fmt --all
+          fi
+      - name: Required format check
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: cargo fmt --all -- --check
+      - name: Required Clippy
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: cargo clippy --workspace --all-features -- -D warnings
+      - name: Required full workspace tests
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: cargo test --workspace --all-features
+      - name: Required coverage
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: |
+          cargo install cargo-llvm-cov --locked
+          cargo llvm-cov --version
+          cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info --fail-under-lines 84
+      - name: Required upstream dependency policy
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: |
+          cargo install cargo-deny --version 0.20.2 --locked
+          cargo deny check
+      - name: Record exact resulting patch and lock
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: |
+          mkdir -p review-evidence
+          git diff --binary > review-evidence/change.patch
+          git status --short > review-evidence/status.txt
+          cp Cargo.lock review-evidence/Cargo.lock
+      - name: Retain results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: upstream-review-${{ matrix.candidate }}
+          path: |
+            upstream-src/review-evidence/
+            upstream-src/lcov.info
+          retention-days: 14
+          if-no-files-found: warn
