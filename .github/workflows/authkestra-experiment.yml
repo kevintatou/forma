@@ -22,6 +22,8 @@ jobs:
           persist-credentials: false
       - name: Record environment
         run: rustc -Vv && cargo -V && openssl version
+      - name: Resolve URL security update for lockfile evidence
+        run: cargo update -p url --precise 2.5.9
       - name: Inspect pinned dependency graph
         run: cargo tree --locked -e features > dependency-tree.txt
       - name: Execute candidate handler tests
@@ -50,6 +52,7 @@ jobs:
       - run: cargo install cargo-deny --version 0.20.2 --locked
       - name: Check candidate against Forma's existing dependency policy
         run: |
+          cargo update -p url --precise 2.5.9
           cp ../../../deny.toml deny.toml
           cargo deny --locked check
   upgrade-probe:
