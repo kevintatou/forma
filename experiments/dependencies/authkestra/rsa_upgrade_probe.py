@@ -19,7 +19,9 @@ with tempfile.TemporaryDirectory(prefix="forma-rsa-upgrade-") as directory:
     fixture = work / "fixture"
     shutil.copytree(ROOT, fixture, ignore=shutil.ignore_patterns("target", "dependency-tree.txt", "rsa-evidence"))
     config = ["[patch.crates-io]"]
-    for name in ("authkestra-engine", "authkestra-resource"):
+    # The published lock shows only engine depends on RSA 0.9 at runtime.
+    # Resource declares it solely as a dev-dependency; do not patch that crate.
+    for name in ("authkestra-engine",):
         package, = (p for p in metadata["packages"] if p["name"] == name)
         assert package["version"] == "0.16.0"
         source = work / name
