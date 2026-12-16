@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix="forma-rsa-upgrade-") as directory:
         anchor = '[dependencies.rsa]\nversion = "0.9.6"'
         assert s.count(anchor) == 1, f"RSA dependency anchor changed for {name}"
         # Retain exact version already in the original lock via jsonwebtoken.
-        s = s.replace(anchor, '[dependencies.rsa]\nversion = "=0.10.0"\nfeatures = ["pem"]')
+        s = s.replace(anchor, '[dependencies.rsa]\nversion = "=0.10.0"\nfeatures = ["encoding"]')
         manifest.write_text(s)
         if name == "authkestra-engine":
             token = source / "src/token/mod.rs"
