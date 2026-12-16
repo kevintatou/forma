@@ -1,0 +1,233 @@
+use std::{collections::BTreeMap, error::Error, fmt, future::Future, net::SocketAddr};
+
+/// Errors in the local synthetic application contract.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LocalError {
+    InvalidClientId,
+    InvalidRedirect,
+    DuplicateClient,
+    UnknownClient,
+    RedirectMismatch,
+    InvalidSubject,
+    AuthenticationDenied,
+}
+
+impl fmt::Display for LocalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::InvalidClientId => "invalid local client identifier",
+            Self::InvalidRedirect => "invalid local loopback callback",
+            Self::DuplicateClient => "client identifier already registered",
+            Self::UnknownClient => "unknown local client",
+            Self::RedirectMismatch => "callback does not match registered redirect",
+            Self::InvalidSubject => "invalid synthetic subject",
+            Self::AuthenticationDenied => "synthetic authentication denied",
+        })
+    }
+}
+
+impl Error for LocalError {}
+
+/// A bounded identifier in the local preview namespace.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ClientId(String);
+
+impl ClientId {
+    pub fn new(value: impl Into<String>) -> Result<Self, LocalError> {
+        let value = value.into();
+        if value.is_empty()
+            || value.len() > 128
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err(LocalError::InvalidClientId);
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A deliberately narrow local callback, constructed from typed socket and path.
+///
+/// Not a general-purpose URL parser or a production redirect policy. The
+/// preview allows only explicit loopback hosts, nonzero ports, and plain path
+/// segments. It accepts neither query strings nor wildcard/encoded segments.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LoopbackRedirect(String);
+
+impl LoopbackRedirect {
+    pub fn new(address: SocketAddr, path: &str) -> Result<Self, LocalError> {
+        if !address.ip().is_loopback()
+            || address.port() == 0
+            || matches!(address, SocketAddr::V6(v6) if v6.scope_id() != 0 || v6.flowinfo() != 0)
+            || path.len() > 256
+            || !path.starts_with('/')
+            || path[1..].split('/').any(|segment| {
+                segment.is_empty()
+                    || matches!(segment, "." | "..")
+                    || !segment
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            })
+        {
+            return Err(LocalError::InvalidRedirect);
+        }
+        Ok(Self(format!("http://{address}{path}")))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Scopes expressible in the initial local demo; not a scope policy engine.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LocalScope {
+    OpenId,
+    Profile,
+}
+
+impl LocalScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OpenId => "openid",
+            Self::Profile => "profile",
+        }
+    }
+}
+
+/// A code-owned, public local client. Confidential client credentials,
+/// dynamic registrations and production policies are outside this slice.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LocalClient {
+    id: ClientId,
+    redirect: LoopbackRedirect,
+    scopes: Vec<LocalScope>,
+}
+
+impl LocalClient {
+    pub fn new(id: ClientId, redirect: LoopbackRedirect) -> Self {
+        Self {
+            id,
+            redirect,
+            scopes: vec![LocalScope::OpenId],
+        }
+    }
+
+    /// Explicitly enable the optional profile scope for the preview.
+    #[must_use]
+    pub fn with_profile(mut self) -> Self {
+        if !self.scopes.contains(&LocalScope::Profile) {
+            self.scopes.push(LocalScope::Profile);
+        }
+        self
+    }
+
+    pub fn id(&self) -> &ClientId {
+        &self.id
+    }
+
+    pub fn redirect(&self) -> &LoopbackRedirect {
+        &self.redirect
+    }
+
+    pub fn scopes(&self) -> &[LocalScope] {
+        &self.scopes
+    }
+}
+
+/// Read-only context supplied by Forma following its local registration checks.
+/// This is not a validated OAuth grant and carries no protocol or token objects.
+pub struct SyntheticContext<'a> {
+    client: &'a LocalClient,
+}
+
+impl SyntheticContext<'_> {
+    pub fn client(&self) -> &LocalClient {
+        self.client
+    }
+}
+
+/// A synthetic subject, never a production authentication assertion.
+#[derive(Clone, Eq, PartialEq)]
+pub struct SyntheticIdentity(String);
+
+impl SyntheticIdentity {
+    pub fn new(subject: impl Into<String>) -> Result<Self, LocalError> {
+        let subject = subject.into();
+        if subject.trim().is_empty() || subject.len() > 256 || subject.chars().any(char::is_control)
+        {
+            return Err(LocalError::InvalidSubject);
+        }
+        Ok(Self(subject))
+    }
+
+    pub fn subject(&self) -> &str {
+        &self.0
+    }
+}
+
+/// App-owned async component with no protocol-engine types.
+///
+/// The preview uses static dispatch; transport and object-safe adapters for
+/// later SDKs are separate design work. Implementations must not use real
+/// credentials or return real identities in this synthetic contract.
+pub trait SyntheticAuthentication: Send + Sync {
+    fn authenticate(
+        &self,
+        context: SyntheticContext<'_>,
+    ) -> impl Future<Output = Result<SyntheticIdentity, LocalError>> + Send;
+}
+
+/// A developer-owned local preview application and immutable registrations.
+///
+/// Registration is explicit, with no configuration file or external services.
+/// This object has no HTTP listener, session store or token issuer.
+pub struct LocalApplication<A> {
+    authentication: A,
+    clients: BTreeMap<ClientId, LocalClient>,
+}
+
+impl<A: SyntheticAuthentication> LocalApplication<A> {
+    pub fn new(authentication: A) -> Self {
+        Self {
+            authentication,
+            clients: BTreeMap::new(),
+        }
+    }
+
+    pub fn register(&mut self, client: LocalClient) -> Result<(), LocalError> {
+        use std::collections::btree_map::Entry;
+        match self.clients.entry(client.id.clone()) {
+            Entry::Vacant(entry) => {
+                entry.insert(client);
+                Ok(())
+            }
+            Entry::Occupied(_) => Err(LocalError::DuplicateClient),
+        }
+    }
+
+    pub fn client(&self, id: &ClientId) -> Option<&LocalClient> {
+        self.clients.get(id)
+    }
+
+    /// Invoke only a synthetic component, after exact local registration checks.
+    /// No OAuth request, grant, session or token can be produced by this method.
+    pub async fn authenticate_synthetic(
+        &self,
+        client: &ClientId,
+        redirect: &str,
+    ) -> Result<SyntheticIdentity, LocalError> {
+        let client = self.client(client).ok_or(LocalError::UnknownClient)?;
+        if client.redirect().as_str() != redirect {
+            return Err(LocalError::RedirectMismatch);
+        }
+        self.authentication
+            .authenticate(SyntheticContext { client })
+            .await
+    }
+}
