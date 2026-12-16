@@ -52,3 +52,43 @@ jobs:
         run: |
           cp ../../../deny.toml deny.toml
           cargo deny --locked check
+  upgrade-probe:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Resolve isolated 0.16.0 candidate
+        id: resolve
+        run: |
+          cp -a experiments/dependencies/authkestra "$RUNNER_TEMP/upgrade-probe"
+          cd "$RUNNER_TEMP/upgrade-probe"
+          sed -i 's/=0.15.3/=0.16.0/g; s/=11.1.0/=12.0.0/g' Cargo.toml
+          sed -i 's/0.15.3/0.16.0/g' presign_probe.py
+          cargo generate-lockfile
+          cargo tree --locked -e features > dependency-tree.txt
+      - name: Run upgraded baseline and hook tests
+        working-directory: ${{ runner.temp }}/upgrade-probe
+        run: |
+          cargo test --locked
+          CARGO_TARGET_DIR="$PWD/target" python3 presign_probe.py
+      - name: Install dependency scanner
+        if: always() && steps.resolve.outcome == 'success'
+        working-directory: ${{ runner.temp }}/upgrade-probe
+        run: cargo install cargo-deny --version 0.20.2 --locked
+      - name: Audit upgraded candidate with unchanged policy
+        if: always() && steps.resolve.outcome == 'success'
+        working-directory: ${{ runner.temp }}/upgrade-probe
+        run: |
+          cp "$GITHUB_WORKSPACE/deny.toml" deny.toml
+          cargo deny --locked check
+      - name: Retain upgraded resolution
+        if: always() && steps.resolve.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: authkestra-016-evidence
+          path: |
+            ${{ runner.temp }}/upgrade-probe/Cargo.lock
+            ${{ runner.temp }}/upgrade-probe/dependency-tree.txt
+          retention-days: 14
