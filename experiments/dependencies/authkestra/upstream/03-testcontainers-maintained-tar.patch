@@ -1,0 +1,30 @@
+diff --git a/crates/authkestra-engine/Cargo.toml b/crates/authkestra-engine/Cargo.toml
+--- a/crates/authkestra-engine/Cargo.toml
++++ b/crates/authkestra-engine/Cargo.toml
+@@ -136,4 +136,4 @@
+ 
+-testcontainers = "0.27.3"
+-testcontainers-modules = { version = "0.15.0", features = ["redis"] }
++testcontainers = "0.29.2"
++testcontainers-modules = { version = "0.16.0", features = ["redis"] }
+ wiremock = "0.6.5"
+diff --git a/crates/authkestra-store-sqlx/Cargo.toml b/crates/authkestra-store-sqlx/Cargo.toml
+--- a/crates/authkestra-store-sqlx/Cargo.toml
++++ b/crates/authkestra-store-sqlx/Cargo.toml
+@@ -45,4 +45,4 @@
+ sqlx = { version = "0.8", features = ["migrate"] }
+-testcontainers = "0.27.3"
+-testcontainers-modules = { version = "0.15.0", features = ["postgres", "mysql"] }
++testcontainers = "0.29.2"
++testcontainers-modules = { version = "0.16.0", features = ["postgres", "mysql"] }
+ 
+diff --git a/crates/authkestra-op/Cargo.toml b/crates/authkestra-op/Cargo.toml
+--- a/crates/authkestra-op/Cargo.toml
++++ b/crates/authkestra-op/Cargo.toml
+@@ -70,4 +70,4 @@
+ # itself (authkestra#289).
+-testcontainers = "0.27.3"
+-testcontainers-modules = { version = "0.15.0", features = ["redis"] }
++testcontainers = "0.29.2"
++testcontainers-modules = { version = "0.16.0", features = ["redis"] }
+ # Test-only: generating real EC P-256 keypairs and signing enrolment
