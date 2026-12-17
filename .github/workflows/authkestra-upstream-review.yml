@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        candidate: [baseline, rsa, presign]
+        candidate: [testdeps, rsa, presign]
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     env:
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Authkestra/authkestra
-          ref: d316f47fee15cdaacf08dcca6e87b559e32843bc
+          ref: 1d5d1c71a720de8001884666f5522ef39d035945
           persist-credentials: false
           path: upstream-src
       - name: Record upstream source and check tools
@@ -57,12 +57,16 @@ jobs:
         env:
           CANDIDATE: ${{ matrix.candidate }}
         run: |
+          # The raw release control already failed RUSTSEC-2026-0440.
+          # Apply the independently reviewable test-only remediation to each lane.
+          git apply --check ../forma/experiments/dependencies/authkestra/upstream/03-testcontainers-maintained-tar.patch
+          git apply ../forma/experiments/dependencies/authkestra/upstream/03-testcontainers-maintained-tar.patch
           case "$CANDIDATE" in
-            baseline) ;;
+            testdeps) ;;
             rsa) patch=01-rsa-runtime-upgrade.patch ;;
             presign) patch=02-authorization-code-presign.patch ;;
           esac
-          if [ "$CANDIDATE" != baseline ]; then
+          if [ "$CANDIDATE" != testdeps ]; then
             git apply --check "../forma/experiments/dependencies/authkestra/upstream/$patch"
             git apply "../forma/experiments/dependencies/authkestra/upstream/$patch"
             if [ "$CANDIDATE" = presign ]; then
@@ -106,7 +110,22 @@ jobs:
       - name: Required coverage
         if: steps.prepare.outcome == 'success' && !cancelled()
         run: |
-          { cargo install cargo-llvm-cov --locked && cargo llvm-cov --version && cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info --fail-under-lines 84; } 2>&1 | tee review-evidence/coverage.log
+          {
+            cargo install cargo-llvm-cov --version 0.9.4 --locked
+            cargo llvm-cov --version
+            # The upstream smoke test calls cargo run with a 180s startup timeout.
+            # Prebuild those same examples under the same coverage environment
+            # used by the full test suite; don't alter the smoke test or timeout.
+            coverage_env="$(cargo llvm-cov show-env --sh)"
+            source <(printf '%s\n' "$coverage_env")
+            cargo llvm-cov clean --workspace
+            cargo build -p authkestra --all-features \
+              --example axum_oauth2_github --example actix_oauth2_github \
+              --example axum_oidc_google --example actix_oidc_google \
+              --example axum_oauth_stateless --example actix_oauth_stateless
+            cargo test --workspace --all-features --tests
+            cargo llvm-cov report --lcov --output-path lcov.info --fail-under-lines 84
+          } 2>&1 | tee review-evidence/coverage.log
       - name: Reclaim coverage build space
         if: steps.prepare.outcome == 'success' && !cancelled()
         run: |
