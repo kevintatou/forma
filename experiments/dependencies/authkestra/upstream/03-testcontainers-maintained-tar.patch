@@ -1,30 +1,42 @@
 diff --git a/crates/authkestra-engine/Cargo.toml b/crates/authkestra-engine/Cargo.toml
+index d09aca4..ad7c044 100644
 --- a/crates/authkestra-engine/Cargo.toml
 +++ b/crates/authkestra-engine/Cargo.toml
-@@ -136,4 +136,4 @@
+@@ -134,8 +134,8 @@ reqwest = { version = "0.13", default-features = false, features = ["json"] }
+ tower-http = { version = "0.6", features = ["fs"] }
+ actix-files = "0.7"
  
 -testcontainers = "0.27.3"
 -testcontainers-modules = { version = "0.15.0", features = ["redis"] }
 +testcontainers = "0.29.2"
 +testcontainers-modules = { version = "0.16.0", features = ["redis"] }
  wiremock = "0.6.5"
-diff --git a/crates/authkestra-store-sqlx/Cargo.toml b/crates/authkestra-store-sqlx/Cargo.toml
---- a/crates/authkestra-store-sqlx/Cargo.toml
-+++ b/crates/authkestra-store-sqlx/Cargo.toml
-@@ -45,4 +45,4 @@
- sqlx = { version = "0.8", features = ["migrate"] }
--testcontainers = "0.27.3"
--testcontainers-modules = { version = "0.15.0", features = ["postgres", "mysql"] }
-+testcontainers = "0.29.2"
-+testcontainers-modules = { version = "0.16.0", features = ["postgres", "mysql"] }
  
+ # Test-only: captures emitted `tracing` output so the instrumentation on
 diff --git a/crates/authkestra-op/Cargo.toml b/crates/authkestra-op/Cargo.toml
+index 60c15b0..80d4540 100644
 --- a/crates/authkestra-op/Cargo.toml
 +++ b/crates/authkestra-op/Cargo.toml
-@@ -70,4 +70,4 @@
+@@ -68,8 +68,8 @@ argon2 = { version = "0.6.0", features = ["password-hash"] }
+ # Used by redis_store.rs's real-Redis replay-protection integration test.
+ # Postgres/MySQL/SQLite went to authkestra-store-sqlx with SqlxOpStore
  # itself (authkestra#289).
 -testcontainers = "0.27.3"
 -testcontainers-modules = { version = "0.15.0", features = ["redis"] }
 +testcontainers = "0.29.2"
 +testcontainers-modules = { version = "0.16.0", features = ["redis"] }
  # Test-only: generating real EC P-256 keypairs and signing enrolment
+ # challenges with them, to exercise the attestation ceremony end-to-end
+ # rather than mocking the crypto away. Already present in the dependency
+diff --git a/crates/authkestra-store-sqlx/Cargo.toml b/crates/authkestra-store-sqlx/Cargo.toml
+index 15da287..8449aa0 100644
+--- a/crates/authkestra-store-sqlx/Cargo.toml
++++ b/crates/authkestra-store-sqlx/Cargo.toml
+@@ -43,5 +43,5 @@ tokio = { version = "1.0", features = ["full"] }
+ # — the collision that motivated moving `SqlxOpStore` off `sqlx::migrate!`
+ # entirely in favor of introspection-guarded ALTERs.
+ sqlx = { version = "0.8", features = ["migrate"] }
+-testcontainers = "0.27.3"
+-testcontainers-modules = { version = "0.15.0", features = ["postgres", "mysql"] }
++testcontainers = "0.29.2"
++testcontainers-modules = { version = "0.16.0", features = ["postgres", "mysql"] }
