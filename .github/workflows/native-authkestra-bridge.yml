@@ -24,15 +24,13 @@ jobs:
           persist-credentials: false
       - name: Record environment
         run: rustc -Vv && cargo -V && openssl version
-      - name: Resolve first experiment lockfile
-        run: |
-          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
-          cargo tree --locked > dependency-tree.txt
+      - name: Inspect pinned dependency graph
+        run: cargo tree --locked > dependency-tree.txt
       - name: Check committed formatting
         run: cargo fmt --all -- --check
-      - name: Retain formatted source for initial review
+      - name: Check bridge Rust lints
         if: '!cancelled()'
-        run: cargo fmt --all
+        run: cargo clippy --all-targets --locked -- -D warnings
       - name: Verify native-to-engine handler bridge
         if: '!cancelled()'
         run: cargo test --locked 2>&1 | tee bridge-tests.log
