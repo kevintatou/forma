@@ -42,11 +42,7 @@ impl<A: SyntheticAuthentication> SyntheticFlow<A> {
     /// The decision runs once, after preceding steps succeed. An error in the
     /// decision stops the flow; only an explicit `Ok(false)` skips the check.
     #[must_use]
-    pub fn then_if<P, C>(
-        self,
-        required: P,
-        check: C,
-    ) -> SyntheticFlow<impl SyntheticAuthentication>
+    pub fn then_if<P, C>(self, required: P, check: C) -> SyntheticFlow<impl SyntheticAuthentication>
     where
         P: Fn(SyntheticContext<'_>, &SyntheticIdentity) -> Result<bool, LocalError> + Send + Sync,
         C: SyntheticCheck,
