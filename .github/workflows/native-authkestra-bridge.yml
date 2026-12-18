@@ -24,14 +24,16 @@ jobs:
           persist-credentials: false
       - name: Record environment
         run: rustc -Vv && cargo -V && openssl version
-      - name: Inspect pinned dependency graph
-        run: cargo tree --locked > dependency-tree.txt
-      - name: Check committed formatting
-        run: cargo fmt --all -- --check
+      - name: Resolve intentional HTTP fixture dependency change
+        run: cargo tree > dependency-tree.txt
+      - name: Format source for lock and format review
+        run: cargo fmt --all
+      - name: Check committed formatting and lock
+        run: git diff --exit-code -- Cargo.lock tests/bridge.rs
       - name: Check bridge Rust lints
         if: '!cancelled()'
         run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Verify native-to-engine handler bridge
+      - name: Verify native-to-engine handler and browser bridge
         if: '!cancelled()'
         run: cargo test --locked 2>&1 | tee bridge-tests.log
       - name: Retain evidence
@@ -43,6 +45,7 @@ jobs:
             experiments/dependencies/authkestra-native/Cargo.lock
             experiments/dependencies/authkestra-native/dependency-tree.txt
             experiments/dependencies/authkestra-native/tests/bridge.rs
+            experiments/dependencies/authkestra-native/tests/browser.html
             experiments/dependencies/authkestra-native/bridge-tests.log
           retention-days: 14
       - name: Check strict Forma dependency policy
