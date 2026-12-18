@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Forma — verified sign-in walkthrough</title><link rel="icon" href="/assets/favicon.svg"><link rel="stylesheet" href="/demo/demo.css"></head>
+<body><main><header><a href="/"><img src="/assets/forma-lockup.svg" alt="Forma" width="125"></a><a href="https://github.com/kevintatou/forma/pull/35">PR #35 ↗</a></header>
+<p class="eyebrow">Developer preview · recorded CI evidence</p><h1>A real OIDC<br>round trip<span>.</span></h1>
+<p>Explore the flow that passed in Chrome using the current Forma SDK. This page presents test evidence, not a live identity provider. No credentials or real tokens are collected.</p>
+<div class="panel"><div class="top"><strong>application.rs</strong><span>Rust</span></div><pre><code>let flow = SyntheticFlow::new(DemoLogin)
+    .then(DemoCheck(false));
+let mut app = LocalApplication::new(flow);
+app.register(client)?;</code></pre><div class="note">Excerpt of the current native SDK; client creation omitted.</div></div>
+<section aria-label="Recorded sign-in stages"><h2>Explore the verified flow</h2>
+<details open><summary><i>✓</i> Client registration <small>Forma SDK</small></summary><p>The local application registered <code>native-demo</code> with a loopback callback and the openid/profile scopes.</p></details>
+<details><summary><i>✓</i> Discovery &amp; PKCE <small>Browser</small></summary><p>Chrome discovered the endpoints and generated random state, nonce and a PKCE verifier. It computed an S256 challenge before navigating to authorization.</p></details>
+<details><summary><i>✓</i> Authentication <small>Forma SDK</small></summary><p>The composed synthetic login and check produced the subject <code>native-synthetic-user</code>. No real user credentials were handled.</p></details>
+<details><summary><i>✓</i> Code exchange <small>Authkestra adapter</small></summary><p>The protocol engine validated the authorization code and verifier and issued access and ID tokens.</p></details>
+<details><summary><i>✓</i> Verify ID token <small>Browser Web Crypto</small></summary><p>Chrome independently verified the RS256 signature using the published public key, and checked issuer, audience, subject, nonce and expiry.</p></details>
+<details><summary><i>✓</i> Reject replay <small>Protocol engine</small></summary><p>A second exchange of the same authorization code failed with <code>invalid_grant</code>.</p></details>
+</section>
+<div class="results"><strong>4 / 4 integration tests passed</strong><p>Locked run: formatting and Clippy passed. Security audit failed due to unresolved dependencies. This is not a production-ready release.</p><a href="https://github.com/kevintatou/forma/actions/runs/50347639104">Open the actual CI run ↗</a></div>
+<footer>Forma · Open standards. Your code. Your infrastructure.</footer></main></body></html>
