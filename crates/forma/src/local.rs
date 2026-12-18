@@ -1,3 +1,4 @@
+use crate::{SyntheticClaimEnrichment, SyntheticEnrichedIdentity};
 use std::{collections::BTreeMap, error::Error, fmt, future::Future, net::SocketAddr};
 
 /// Errors in the local synthetic application contract.
@@ -10,6 +11,10 @@ pub enum LocalError {
     RedirectMismatch,
     InvalidSubject,
     AuthenticationDenied,
+    InvalidClaimName,
+    ProtectedClaim,
+    DuplicateClaim,
+    EnrichmentDenied,
 }
 
 impl fmt::Display for LocalError {
@@ -22,6 +27,10 @@ impl fmt::Display for LocalError {
             Self::RedirectMismatch => "callback does not match registered redirect",
             Self::InvalidSubject => "invalid synthetic subject",
             Self::AuthenticationDenied => "synthetic authentication denied",
+            Self::InvalidClaimName => "invalid custom claim name",
+            Self::ProtectedClaim => "claim name is owned by the protocol",
+            Self::DuplicateClaim => "custom claim already exists for the target",
+            Self::EnrichmentDenied => "synthetic claim enrichment denied",
         })
     }
 }
@@ -230,5 +239,21 @@ impl<A: SyntheticAuthentication> LocalApplication<A> {
         self.authentication
             .authenticate(SyntheticContext { client })
             .await
+    }
+
+    /// Propose custom claims only after the registered synthetic flow succeeds.
+    /// No grant, token or production assurance is produced.
+    pub async fn authenticate_and_enrich_synthetic<E: SyntheticClaimEnrichment>(
+        &self,
+        client: &ClientId,
+        redirect: &str,
+        enrichment: &E,
+    ) -> Result<SyntheticEnrichedIdentity, LocalError> {
+        let identity = self.authenticate_synthetic(client, redirect).await?;
+        let client = self.client(client).ok_or(LocalError::UnknownClient)?;
+        let claims = enrichment
+            .enrich(SyntheticContext { client }, &identity)
+            .await?;
+        Ok(SyntheticEnrichedIdentity { identity, claims })
     }
 }
