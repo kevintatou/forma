@@ -1,0 +1,55 @@
+name: Native Authkestra bridge experiment
+on:
+  pull_request:
+    paths:
+      - 'experiments/dependencies/authkestra-native/**'
+      - '.github/workflows/native-authkestra-bridge.yml'
+      - 'crates/forma/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-bridge:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: experiments/dependencies/authkestra-native
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Record environment
+        run: rustc -Vv && cargo -V && openssl version
+      - name: Resolve first experiment lockfile
+        run: |
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
+          cargo tree --locked > dependency-tree.txt
+      - name: Check committed formatting
+        run: cargo fmt --all -- --check
+      - name: Retain formatted source for initial review
+        if: '!cancelled()'
+        run: cargo fmt --all
+      - name: Verify native-to-engine handler bridge
+        if: '!cancelled()'
+        run: cargo test --locked 2>&1 | tee bridge-tests.log
+      - name: Retain evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-authkestra-bridge-evidence
+          path: |
+            experiments/dependencies/authkestra-native/Cargo.lock
+            experiments/dependencies/authkestra-native/dependency-tree.txt
+            experiments/dependencies/authkestra-native/tests/bridge.rs
+            experiments/dependencies/authkestra-native/bridge-tests.log
+          retention-days: 14
+      - name: Check strict Forma dependency policy
+        if: '!cancelled()'
+        run: |
+          cargo install cargo-deny --version 0.20.2 --locked
+          cp ../../../deny.toml deny.toml
+          cargo deny --locked check
