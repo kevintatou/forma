@@ -36,6 +36,23 @@ impl<A: SyntheticAuthentication> SyntheticFlow<A> {
             check,
         })
     }
+
+    /// Append a check that runs only when the application explicitly requires it.
+    ///
+    /// The decision runs once, after preceding steps succeed. An error in the
+    /// decision stops the flow; only an explicit `Ok(false)` skips the check.
+    #[must_use]
+    pub fn then_if<P, C>(
+        self,
+        required: P,
+        check: C,
+    ) -> SyntheticFlow<impl SyntheticAuthentication>
+    where
+        P: Fn(SyntheticContext<'_>, &SyntheticIdentity) -> Result<bool, LocalError> + Send + Sync,
+        C: SyntheticCheck,
+    {
+        self.then(Conditional { required, check })
+    }
 }
 
 impl<A: SyntheticAuthentication> SyntheticAuthentication for SyntheticFlow<A> {
@@ -60,5 +77,27 @@ impl<A: SyntheticAuthentication, C: SyntheticCheck> SyntheticAuthentication for 
         let identity = self.authentication.authenticate(context).await?;
         self.check.check(context, &identity).await?;
         Ok(identity)
+    }
+}
+
+struct Conditional<P, C> {
+    required: P,
+    check: C,
+}
+
+impl<P, C> SyntheticCheck for Conditional<P, C>
+where
+    P: Fn(SyntheticContext<'_>, &SyntheticIdentity) -> Result<bool, LocalError> + Send + Sync,
+    C: SyntheticCheck,
+{
+    async fn check(
+        &self,
+        context: SyntheticContext<'_>,
+        identity: &SyntheticIdentity,
+    ) -> Result<(), LocalError> {
+        if (self.required)(context, identity)? {
+            self.check.check(context, identity).await?;
+        }
+        Ok(())
     }
 }
