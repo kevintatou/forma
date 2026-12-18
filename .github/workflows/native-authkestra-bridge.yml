@@ -24,12 +24,10 @@ jobs:
           persist-credentials: false
       - name: Record environment
         run: rustc -Vv && cargo -V && openssl version
-      - name: Resolve intentional HTTP fixture dependency change
-        run: cargo tree > dependency-tree.txt
-      - name: Format source for lock and format review
-        run: cargo fmt --all
-      - name: Check committed formatting and lock
-        run: git diff --exit-code -- Cargo.lock tests/bridge.rs
+      - name: Inspect pinned dependency graph
+        run: cargo tree --locked > dependency-tree.txt
+      - name: Check committed formatting
+        run: cargo fmt --all -- --check
       - name: Check bridge Rust lints
         if: '!cancelled()'
         run: cargo clippy --all-targets --locked -- -D warnings
