@@ -69,7 +69,8 @@ fn fixture(denies: bool) -> (LocalApplication<Login>, ClientId) {
     let id = ClientId::new("demo").unwrap();
     let redirect = LoopbackRedirect::new(([127, 0, 0, 1], 8080).into(), "/callback").unwrap();
     let mut app = LocalApplication::new(Login(denies));
-    app.register(LocalClient::new(id.clone(), redirect)).unwrap();
+    app.register(LocalClient::new(id.clone(), redirect))
+        .unwrap();
     (app, id)
 }
 
@@ -100,7 +101,15 @@ fn protected_protocol_names_are_rejected_for_both_targets() {
     let mut claims = SyntheticClaims::new();
     for target in [ClaimTarget::AccessToken, ClaimTarget::IdToken] {
         for name in [
-            "iss", "sub", "aud", "exp", "nonce", "scope", "acr", "cnf", "client_id",
+            "iss",
+            "sub",
+            "aud",
+            "exp",
+            "nonce",
+            "scope",
+            "acr",
+            "cnf",
+            "client_id",
         ] {
             assert_eq!(
                 claims.insert(target, name, ClaimValue::Boolean(true)),
