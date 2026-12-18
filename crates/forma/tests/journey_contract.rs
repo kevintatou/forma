@@ -120,7 +120,9 @@ fn waiting(result: JourneyProgress) -> JourneyTicket {
 
 fn assert_completed(result: JourneyProgress) {
     match result {
-        JourneyProgress::Completed(identity) => assert_eq!(identity.subject(), "mock-external-user"),
+        JourneyProgress::Completed(identity) => {
+            assert_eq!(identity.subject(), "mock-external-user")
+        }
         JourneyProgress::Waiting(_) => panic!("expected completion"),
     }
 }
@@ -325,7 +327,9 @@ fn abandoned_in_flight_resume_cannot_be_replayed() {
     {
         let mut resume = pin!(runtime.resume(&ticket, &binding));
         assert!(matches!(
-            resume.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+            resume
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop())),
             Poll::Pending
         ));
     }
