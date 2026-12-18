@@ -8,7 +8,9 @@ const ticket = root.querySelector('[data-ticket]');
 const trace = root.querySelector('[data-trace]');
 const symbol = root.querySelector('[data-symbol]');
 const primary = root.querySelector('[data-primary]');
-const code = root.querySelector('[data-code]');
+const operation = root.querySelector('[data-operation]');
+const execution = root.querySelector('[data-execution]');
+const lines = [...root.querySelectorAll('[data-line]')];
 const scenarioNote = root.querySelector('[data-scenario-note]');
 const steps = [...root.querySelectorAll('[data-step]')];
 const controls = [...root.querySelectorAll('button[data-event]')];
@@ -23,7 +25,9 @@ const views = {
   expired: ['Sign-in expired', 'Your saved progress timed out. Start a new sign-in.', 'Start again', 'Forma rejected the expired checkpoint and stopped the journey.', 'Expired', '×', 1],
 };
 
-function render() {
+// The inspector is a projection of the same simulated state as the login.
+// The action only identifies which operation produced that state.
+function render(action = 'reset') {
   const view = views[state.phase];
   status.textContent = view[0];
   status.dataset.phase = state.phase;
@@ -39,9 +43,29 @@ function render() {
     if (step.dataset.state === 'current') step.setAttribute('aria-current', 'step');
     else step.removeAttribute('aria-current');
   }
-  code.textContent = state.phase === 'idle'
-    ? 'let ticket = journey.start(&binding).await?;'
-    : '// Resume checks binding and expiry.\njourney.resume(&ticket, &binding).await?;';
+  const inspector = {
+    idle: ['1 · Request', 'Ready', 'start'],
+    waiting: ['2 · Verify', 'Paused', 'wait'],
+    approved: ['2 · Verify', 'Approved', 'resume'],
+    completed: ['3 · Complete', 'Completed', 'resume'],
+    cancelled: ['2 · Verify', 'Cancelled', 'cancel'],
+    expired: ['2 · Verify', 'Expired', 'wait'],
+  }[state.phase];
+  const replay = action === 'replay';
+  const polling = action === 'resume' && state.phase === 'waiting';
+  operation.textContent = inspector[0];
+  execution.textContent = replay ? 'Replay rejected' : polling ? 'Pending · saved again' : inspector[1];
+  execution.dataset.tone = replay || ['expired', 'cancelled'].includes(state.phase) ? 'error'
+    : state.phase === 'completed' ? 'success' : state.phase === 'idle' ? 'neutral' : 'waiting';
+  const activeLine = replay || polling ? 'resume' : inspector[2];
+  for (const line of lines) {
+    line.hidden = line.dataset.line === 'cancel' && state.phase !== 'cancelled';
+    line.dataset.active = String(line.dataset.line === activeLine);
+    if (line.dataset.active === 'true') line.setAttribute('aria-current', 'step');
+    else line.removeAttribute('aria-current');
+  }
+  if (replay) summary.textContent = 'Forma rejected the old checkpoint. Your sign-in state did not change.';
+  else if (polling) summary.textContent = 'The provider is still waiting. Forma saved a new checkpoint for the same journey.';
   trace.replaceChildren(...(state.history.length ? state.history : ['Start a sign-in to see what happens.']).map(message => {
     const item = document.createElement('li');
     item.textContent = message;
@@ -66,6 +90,6 @@ primary.addEventListener('click', () => {
 });
 for (const button of controls) button.addEventListener('click', () => {
   state = transition(state, button.dataset.event);
-  render();
+  render(button.dataset.event);
 });
 render();
