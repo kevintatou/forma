@@ -60,9 +60,13 @@ impl SyntheticCheck for DemoCheck {
 }
 
 fn app(deny: bool) -> LocalApplication<impl SyntheticAuthentication> {
+    app_on(deny, ([127, 0, 0, 1], 8080).into())
+}
+
+fn app_on(deny: bool, address: std::net::SocketAddr) -> LocalApplication<impl SyntheticAuthentication> {
     let flow = SyntheticFlow::new(DemoLogin).then(DemoCheck(deny));
     let mut app = LocalApplication::new(flow);
-    let redirect = LoopbackRedirect::new(([127, 0, 0, 1], 8080).into(), "/callback").unwrap();
+    let redirect = LoopbackRedirect::new(address, "/callback").unwrap();
     app.register(LocalClient::new(ClientId::new(CLIENT).unwrap(), redirect).with_profile())
         .unwrap();
     app
@@ -71,6 +75,13 @@ fn app(deny: bool) -> LocalApplication<impl SyntheticAuthentication> {
 // Private experiment-only translation from native registration to engine store.
 async fn engine<A: SyntheticAuthentication>(
     app: &LocalApplication<A>,
+) -> (OpConfig, Box<dyn OpStore>, TokenManager) {
+    engine_at(app, ISSUER).await
+}
+
+async fn engine_at<A: SyntheticAuthentication>(
+    app: &LocalApplication<A>,
+    issuer: &str,
 ) -> (OpConfig, Box<dyn OpStore>, TokenManager) {
     let local = app.client(&ClientId::new(CLIENT).unwrap()).unwrap();
     let clients = MemoryStore::<ClientRegistration>::new();
@@ -101,7 +112,7 @@ async fn engine<A: SyntheticAuthentication>(
         MemoryStore::<authkestra_op::device::DeviceCodeSession>::new(),
     );
     let config = OpConfig {
-        issuer: ISSUER.into(),
+        issuer: issuer.into(),
         scopes_supported: vec!["openid".into(), "profile".into()],
         response_types_supported: vec!["code".into()],
         grant_types_supported: vec!["authorization_code".into()],
@@ -124,7 +135,7 @@ async fn engine<A: SyntheticAuthentication>(
     assert!(key.status.success());
     let tokens = TokenManager::new_asymmetric(
         &key.stdout,
-        Some(ISSUER.into()),
+        Some(issuer.into()),
         Some("ephemeral-key".into()),
     )
     .expect("fixture key");
@@ -271,4 +282,114 @@ async fn engine_rejects_wrong_pkce_after_native_authentication() {
         .await
         .is_none()
     );
+}
+
+mod browser {
+    use super::*;
+    use authkestra_op::handlers::{JwksResponse, OidcDiscovery};
+    use axum::{
+        Form, Json, Router,
+        extract::{Query, State},
+        http::{StatusCode, header},
+        response::{Html, IntoResponse, Redirect, Response},
+        routing::{get, post},
+    };
+    use std::sync::Arc;
+    use tokio::{net::TcpListener, sync::Mutex};
+
+    struct Host<A> {
+        app: LocalApplication<A>,
+        config: OpConfig,
+        store: Box<dyn OpStore>,
+        tokens: TokenManager,
+    }
+    type Shared<A> = Arc<Mutex<Host<A>>>;
+
+    async fn discovery<A: SyntheticAuthentication>(State(host): State<Shared<A>>) -> Json<OidcDiscovery> {
+        let host = host.lock().await;
+        let mut metadata = OidcDiscovery::from_config(&host.config);
+        metadata.userinfo_endpoint = None;
+        Json(metadata)
+    }
+
+    async fn jwks<A: SyntheticAuthentication>(State(host): State<Shared<A>>) -> Json<JwksResponse> {
+        let host = host.lock().await;
+        Json(JwksResponse::new(host.tokens.public_jwk()))
+    }
+
+    async fn authorization<A: SyntheticAuthentication>(
+        State(host): State<Shared<A>>, Query(req): Query<AuthorizeRequest>,
+    ) -> Response {
+        let mut host = host.lock().await;
+        let Host { app, config, store, .. } = &mut *host;
+        match super::authorize(app, req, config, store.as_mut()).await {
+            Ok(AuthorizeOutcome::Redirect(url)) => Redirect::to(&url).into_response(),
+            _ => StatusCode::BAD_REQUEST.into_response(),
+        }
+    }
+
+    async fn token<A: SyntheticAuthentication>(
+        State(host): State<Shared<A>>, Form(req): Form<TokenRequest>,
+    ) -> Response {
+        let mut host = host.lock().await;
+        let Host { config, store, tokens, .. } = &mut *host;
+        let mut res = match handle_token(req, None, config, store.as_mut(), tokens).await {
+            Ok(tokens) => Json(tokens).into_response(),
+            Err(err) => (StatusCode::BAD_REQUEST, Json(err)).into_response(),
+        };
+        res.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+        res.headers_mut().insert(header::PRAGMA, "no-cache".parse().unwrap());
+        res
+    }
+
+    async fn page() -> Response {
+        let mut res = Html(include_str!("browser.html")).into_response();
+        res.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+        res.headers_mut().insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+        res
+    }
+
+    async fn router<A: SyntheticAuthentication + 'static>(
+        app: LocalApplication<A>, issuer: &str,
+    ) -> Router {
+        let (config, store, tokens) = engine_at(&app, issuer).await;
+        let host = Arc::new(Mutex::new(Host { app, config, store, tokens }));
+        Router::new()
+            .route("/", get(page))
+            .route("/callback", get(page))
+            .route("/.well-known/openid-configuration", get(discovery::<A>))
+            .route("/jwks.json", get(jwks::<A>))
+            .route("/authorize", get(authorization::<A>))
+            .route("/token", post(token::<A>))
+            .with_state(host)
+    }
+
+    // Test-only loopback host; synthetic authentication accepts no real
+    // credentials. Never serve this fixture on a public interface.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn browser_sign_in_through_native_sdk_and_independent_webcrypto() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let issuer = format!("http://{address}");
+        let router = router(app_on(false, address), &issuer).await;
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let chrome = ["google-chrome", "google-chrome-stable", "chromium"]
+            .into_iter()
+            .find(|bin| Command::new(bin).arg("--version").output().is_ok_and(|o| o.status.success()))
+            .expect("CI runner must provide Chrome/Chromium");
+        let profile = std::env::temp_dir().join(format!("forma-native-browser-{}-{}", std::process::id(), address.port()));
+        let arg = format!("--user-data-dir={}", profile.display());
+        let output = Command::new("timeout")
+            .args(["45s", chrome, "--headless", "--no-sandbox", "--disable-gpu",
+                "--disable-dev-shm-usage", "--disable-background-networking", "--no-first-run",
+                "--no-default-browser-check", "--virtual-time-budget=15000", "--dump-dom"])
+            .arg(arg).arg(format!("{issuer}/")).output().expect("execute browser");
+        let dom = String::from_utf8_lossy(&output.stdout);
+        let verified = dom.contains("data-result=\"verified\"");
+        let reason = dom.split("data-reason=\"").nth(1).and_then(|s| s.split('"').next()).unwrap_or("missing completion");
+        let _ = std::fs::remove_dir_all(&profile);
+        task.abort();
+        assert!(output.status.success(), "headless browser exited unsuccessfully");
+        assert!(verified, "browser verification failed: {reason}");
+    }
 }
