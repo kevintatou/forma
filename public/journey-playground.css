@@ -1,0 +1,27 @@
+/* Dark developer surfaces, consistent with the journey playground. */
+.snippet{background:#19171f;color:#eeeaf5;border-color:#393440}
+.snippet-label{color:#bab2c7;border-color:#393440}
+.snippet .kw{color:#cbb4ff}.snippet .str{color:#a7ddb9}
+.hero{min-height: min(660px, 85vh)}
+#playground{margin:0 0 42px;scroll-margin-top:24px;padding-top:12px}
+#playground h3{font-size:clamp(25px,3vw,34px);margin:0 0 10px}
+.playground-intro{font-size:15px;line-height:1.6;color:var(--muted);max-width:620px;margin:0 0 24px}
+.playground-grid{display:grid;grid-template-columns:1fr 1.15fr;gap:0;background:#19171f;color:#f5f0ff;border:1px solid #393440;border-radius:20px;overflow:hidden}
+.playground-code{min-width:0;border-right:1px solid #393440}
+.playground-code .snippet{border:0;border-radius:0}
+.playground-code p{font-size:13px;line-height:1.6;color:#b9b1c6;padding:0 20px 20px;margin:0}
+.playground-panel{min-width:0;padding:24px}
+.playground-status{font-size:22px;font-weight:600;letter-spacing:-.03em;margin:0 0 7px;color:#cfbaff}
+.playground-status[data-phase="completed"]{color:#a7ddb9}
+.playground-status[data-phase="cancelled"],.playground-status[data-phase="expired"]{color:#f3b7ab}
+.playground-ticket{font:12px/1.6 ui-monospace,monospace;color:#b9b1c6;margin:0 0 18px}
+.playground-controls{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+.playground-controls button{font:inherit;font-size:13px;padding:10px 12px;min-height:44px;background:transparent;color:#e8e1f3;border:1px solid #746a84;border-radius:10px;cursor:pointer}
+.playground-controls button:not(:disabled):hover,.playground-controls button:not(:disabled):focus-visible{background:#d8c6ff;color:#19171f;outline:2px solid #d8c6ff;outline-offset:2px}
+.playground-controls button:disabled{opacity:.42;cursor:default}
+.playground-controls .main-action:not(:disabled){background:#d8c6ff;color:#19171f;border-color:#d8c6ff}
+.playground-trace{border-top:1px solid #393440;padding-top:14px}
+.playground-trace p{font:11px/1.5 ui-monospace,monospace;color:#b9b1c6;margin:0 0 9px}
+.playground-trace ol{padding-left:19px;margin:0;font:12px/1.7 ui-monospace,monospace;color:#e6dcef;overflow-wrap:anywhere}
+.playground-note{font-size:12px;color:var(--muted);line-height:1.6;margin:12px 0 0}
+@media(max-width:650px){.hero{min-height:460px;padding-bottom:85px}.hero-art{width:450px;right:-190px;bottom:15px;opacity:.5}.hero-art img{animation:none}.hero-bottom{bottom:12px}.playground-grid{grid-template-columns:minmax(0,1fr)}.playground-code{border-right:0;border-bottom:1px solid #393440}.playground-panel{padding:18px}.playground-status{font-size:20px}}
