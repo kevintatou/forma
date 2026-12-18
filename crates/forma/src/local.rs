@@ -142,6 +142,7 @@ impl LocalClient {
 
 /// Read-only context supplied by Forma following its local registration checks.
 /// This is not a validated OAuth grant and carries no protocol or token objects.
+#[derive(Clone, Copy)]
 pub struct SyntheticContext<'a> {
     client: &'a LocalClient,
 }

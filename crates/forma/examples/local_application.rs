@@ -1,6 +1,6 @@
 use forma::{
     ClientId, LocalApplication, LocalClient, LocalError, LoopbackRedirect, SyntheticAuthentication,
-    SyntheticContext, SyntheticIdentity,
+    SyntheticCheck, SyntheticContext, SyntheticFlow, SyntheticIdentity,
 };
 use std::future::{Future, ready};
 
@@ -15,10 +15,27 @@ impl SyntheticAuthentication for DemoLogin {
     }
 }
 
+struct DemoConfirmation;
+
+impl SyntheticCheck for DemoConfirmation {
+    fn check(
+        &self,
+        _context: SyntheticContext<'_>,
+        identity: &SyntheticIdentity,
+    ) -> impl Future<Output = Result<(), LocalError>> + Send {
+        ready(if identity.subject() == "synthetic-demo" {
+            Ok(())
+        } else {
+            Err(LocalError::AuthenticationDenied)
+        })
+    }
+}
+
 fn main() -> Result<(), LocalError> {
     let id = ClientId::new("demo")?;
     let callback = LoopbackRedirect::new(([127, 0, 0, 1], 8080).into(), "/callback")?;
-    let mut app = LocalApplication::new(DemoLogin);
+    let login = SyntheticFlow::new(DemoLogin).then(DemoConfirmation);
+    let mut app = LocalApplication::new(login);
     app.register(LocalClient::new(id.clone(), callback).with_profile())?;
     println!(
         "Local synthetic client registered at {} (no HTTP server or tokens)",
