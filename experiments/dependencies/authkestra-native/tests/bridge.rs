@@ -6,7 +6,8 @@ use authkestra_engine::{
 use authkestra_op::{
     ClientRegistration, GrantType, OpConfig, OpStore,
     handlers::{
-        AuthorizeOutcome, AuthorizeRequest, TokenRequest, TokenResponse, handle_authorize, handle_token,
+        AuthorizeOutcome, AuthorizeRequest, TokenRequest, TokenResponse, handle_authorize,
+        handle_token,
     },
     store::CompositeOpStore,
 };
@@ -16,7 +17,12 @@ use forma::{
 };
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use serde_json::{Value, json};
-use std::{collections::HashMap, future::{Future, ready}, process::Command, time::Duration};
+use std::{
+    collections::HashMap,
+    future::{Future, ready},
+    process::Command,
+    time::Duration,
+};
 use url::Url;
 
 const ISSUER: &str = "http://127.0.0.1:8081";
@@ -74,13 +80,20 @@ async fn engine<A: SyntheticAuthentication>(
         client_secret_hash: None,
         redirect_uris: vec![local.redirect().as_str().into()],
         grant_types: vec![GrantType::AuthorizationCode],
-        scopes: local.scopes().iter().map(|scope| scope.as_str().into()).collect(),
+        scopes: local
+            .scopes()
+            .iter()
+            .map(|scope| scope.as_str().into())
+            .collect(),
         require_pkce: true,
         allowed_audiences: vec![],
         token_endpoint_auth_method: None,
         jwks: None,
     };
-    clients.set(CLIENT, registration, Duration::from_secs(3600)).await.unwrap();
+    clients
+        .set(CLIENT, registration, Duration::from_secs(3600))
+        .await
+        .unwrap();
     let store = CompositeOpStore::new(
         clients,
         MemoryStore::<authkestra_op::code::AuthorizationCode>::new(),
@@ -99,13 +112,22 @@ async fn engine<A: SyntheticAuthentication>(
         token_exchange_enabled: false,
     };
     let key = Command::new("openssl")
-        .args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"])
+        .args([
+            "genpkey",
+            "-algorithm",
+            "RSA",
+            "-pkeyopt",
+            "rsa_keygen_bits:2048",
+        ])
         .output()
         .expect("OpenSSL available");
     assert!(key.status.success());
     let tokens = TokenManager::new_asymmetric(
-        &key.stdout, Some(ISSUER.into()), Some("ephemeral-key".into()),
-    ).expect("fixture key");
+        &key.stdout,
+        Some(ISSUER.into()),
+        Some("ephemeral-key".into()),
+    )
+    .expect("fixture key");
     (config, Box::new(store), tokens)
 }
 
@@ -119,7 +141,8 @@ fn request() -> AuthorizeRequest {
         "code_challenge": CHALLENGE,
         "code_challenge_method": "S256",
         "nonce": "synthetic-nonce"
-    })).unwrap()
+    }))
+    .unwrap()
 }
 
 // Never converts caller-supplied identity directly into an engine assertion.
@@ -162,14 +185,19 @@ async fn code<A: SyntheticAuthentication>(
     config: &OpConfig,
     store: &mut dyn OpStore,
 ) -> String {
-    let AuthorizeOutcome::Redirect(location) = authorize(app, request(), config, store).await.unwrap() else {
+    let AuthorizeOutcome::Redirect(location) =
+        authorize(app, request(), config, store).await.unwrap()
+    else {
         panic!("expected successful redirect");
     };
     let url = Url::parse(&location).unwrap();
     assert_eq!(url.origin(), Url::parse(REDIRECT).unwrap().origin());
     assert_eq!(url.path(), "/callback");
     let params: HashMap<_, _> = url.query_pairs().into_owned().collect();
-    assert_eq!(params.get("state").map(String::as_str), Some("synthetic-state"));
+    assert_eq!(
+        params.get("state").map(String::as_str),
+        Some("synthetic-state")
+    );
     params.get("code").expect("authorization code").clone()
 }
 
@@ -179,21 +207,30 @@ async fn native_application_identity_reaches_validated_oidc_grant() {
     let (config, mut store, tokens) = engine(&app).await;
     let code = code(&app, &config, store.as_mut()).await;
     let result = exchange(&code, VERIFIER, &config, store.as_mut(), &tokens)
-        .await.expect("valid token exchange");
+        .await
+        .expect("valid token exchange");
     let id_token = result.id_token.expect("OIDC ID token");
     let public = tokens.public_jwk().expect("public key");
     let key = DecodingKey::from_rsa_components(
-        public.n.as_deref().unwrap(), public.e.as_deref().unwrap(),
-    ).unwrap();
+        public.n.as_deref().unwrap(),
+        public.e.as_deref().unwrap(),
+    )
+    .unwrap();
     let mut validation = Validation::new(Algorithm::RS256);
     validation.set_issuer(&[ISSUER]);
     validation.set_audience(&[CLIENT]);
     validation.set_required_spec_claims(&["iss", "sub", "aud", "exp"]);
     validation.leeway = 0;
-    let claims = decode::<Value>(&id_token, &key, &validation).unwrap().claims;
+    let claims = decode::<Value>(&id_token, &key, &validation)
+        .unwrap()
+        .claims;
     assert_eq!(claims["sub"], "native-synthetic-user");
     assert_eq!(claims["nonce"], "synthetic-nonce");
-    assert!(exchange(&code, VERIFIER, &config, store.as_mut(), &tokens).await.is_none());
+    assert!(
+        exchange(&code, VERIFIER, &config, store.as_mut(), &tokens)
+            .await
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -223,6 +260,15 @@ async fn engine_rejects_wrong_pkce_after_native_authentication() {
     let app = app(false);
     let (config, mut store, tokens) = engine(&app).await;
     let code = code(&app, &config, store.as_mut()).await;
-    assert!(exchange(&code, "wrong-verifier-not-the-original-value-1234567", &config, store.as_mut(), &tokens)
-        .await.is_none());
+    assert!(
+        exchange(
+            &code,
+            "wrong-verifier-not-the-original-value-1234567",
+            &config,
+            store.as_mut(),
+            &tokens
+        )
+        .await
+        .is_none()
+    );
 }
