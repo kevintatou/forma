@@ -41,7 +41,7 @@
 <p class="playground-intro">Try a simulated e-ID sign-in. Forma remembers your progress while you wait for approval.</p>
 <div class="playground-grid">
 <div class="playground-panel">
-<div class="playground-top"><span>Demo application</span><span class="playground-sandbox">Simulation</span></div>
+<div class="playground-top"><span>Your sign-in</span><span class="playground-sandbox">Simulation</span></div>
 <ol class="playground-steps" aria-label="Sign-in progress">
 <li data-step="0"><span>1</span> Request</li>
 <li data-step="1"><span>2</span> Verify</li>
@@ -56,13 +56,18 @@
 <button type="button" class="playground-cancel" data-event="cancel" hidden>Cancel sign-in</button>
 </div>
 <div class="playground-code">
-<div class="playground-live"><span class="playground-live-dot"></span> What Forma is doing</div>
+<div class="playground-connection" aria-hidden="true"><span class="playground-connection-arrow">↓</span><span>Same sign-in, inside Forma</span></div>
+<div class="playground-live"><strong>Under the hood</strong><span class="playground-sandbox">Simulated inspector</span></div>
+<div class="playground-operation" role="status"><span data-operation>1 · Request</span><span class="playground-execution" data-execution>Ready</span></div>
+<div class="playground-inspector-code snippet">
+<div class="snippet-label">journey.rs <span>Rust API excerpt</span></div>
+<pre tabindex="0" aria-label="Illustrative Rust code showing the current operation"><code><span class="playground-line" data-line="start"><span class="kw">let</span> ticket = journey.start(&amp;binding).await?;</span><span class="playground-line playground-comment" data-line="wait">// Wait for e-ID approval</span><span class="playground-line" data-line="resume"><span class="kw">let</span> result = journey.resume(&amp;ticket, &amp;binding).await?;</span><span class="playground-line" data-line="cancel" hidden>journey.cancel(&amp;ticket, &amp;binding)?;</span></code></pre>
+</div>
 <p class="playground-summary" data-summary>Ready to receive the sign-in request.</p>
 <div class="playground-saved"><span>Saved progress</span><strong data-ticket>Not started</strong></div>
 <details class="playground-details">
-<summary>Under the hood <span aria-hidden="true">+</span></summary>
+<summary>Execution trace &amp; failure tests <span aria-hidden="true">+</span></summary>
 <p>A checkpoint is a saved place in the journey. Forma binds it to the original request, gives it an expiry and consumes it on resume so it cannot be reused.</p>
-<div class="snippet"><div class="snippet-label">Rust <span>API excerpt · pre-release</span></div><pre tabindex="0"><code data-code><span class="kw">let</span> ticket = journey.start(&amp;binding).await?;</code></pre></div>
 <div class="playground-trace"><p>SIMULATED TRACE</p><ol data-trace aria-live="polite"><li>Start a sign-in to see what happens.</li></ol></div>
 <p class="playground-test-label">Try a failure scenario</p>
 <div class="playground-controls" aria-label="Simulated failure scenarios">
