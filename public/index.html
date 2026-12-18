@@ -37,33 +37,58 @@
 <section class="examples wrap" id="quickstart" aria-labelledby="quickstart-title">
 <div class="examples-heading"><div><p class="eyebrow">Quickstart concept / Rust</p><h2 id="quickstart-title">From zero to sign-in.</h2></div><p>Our goal: your first local sign-in in five minutes. Proposed commands and APIs; not yet available.</p></div>
 <div id="playground" aria-labelledby="playground-title">
-<h3 id="playground-title">Try a resumable sign-in.</h3>
-<p class="playground-intro">Start a journey, leave it waiting for a simulated e-ID approval, then resume it. Try an old checkpoint or let the journey expire.</p>
+<h3 id="playground-title">See a sign-in come to life.</h3>
+<p class="playground-intro">Try a simulated e-ID sign-in. Forma remembers your progress while you wait for approval.</p>
 <div class="playground-grid">
-<div class="playground-code">
-<div class="snippet"><div class="snippet-label">journey.rs <span>Illustrative Rust</span></div><pre tabindex="0"><code><span class="kw">let</span> ticket = journey.start(&amp;binding).await?;
-
-// Later, after the provider responds:
-journey.resume(ticket, &amp;binding).await?;</code></pre></div>
-<p>Forma owns the checkpoint. Your authentication component decides what happens next.</p>
-</div>
 <div class="playground-panel">
-<div class="playground-status" data-status role="status">Ready to start</div>
-<div class="playground-ticket" data-ticket>No active checkpoint</div>
-<div class="playground-controls" aria-label="Synthetic journey controls">
-<button type="button" class="main-action" data-event="start" disabled>Start sign-in</button>
-<button type="button" data-event="approve" disabled>Approve mock e-ID</button>
-<button type="button" class="main-action" data-event="resume" disabled>Resume / poll</button>
-<button type="button" data-event="replay" disabled>Try old ticket</button>
-<button type="button" data-event="cancel" disabled>Cancel</button>
-<button type="button" data-event="expire" disabled>Expire</button>
-<button type="button" data-event="reset" disabled>Reset</button>
+<div class="playground-top"><span>Demo application</span><span class="playground-sandbox">Simulation</span></div>
+<ol class="playground-steps" aria-label="Sign-in progress">
+<li data-step="0"><span>1</span> Request</li>
+<li data-step="1"><span>2</span> Verify</li>
+<li data-step="2"><span>3</span> Complete</li>
+</ol>
+<div class="playground-story">
+<div class="playground-symbol" data-symbol aria-hidden="true">→</div>
+<div class="playground-status" data-status role="status">Sign in to your demo app</div>
+<p class="playground-description" data-description>No account needed. Start a mock identity check.</p>
 </div>
-<div class="playground-trace"><p>SIMULATED TRACE</p><ol data-trace aria-live="polite"><li>Start a journey to see its trace.</li></ol></div>
+<button type="button" class="playground-primary" data-primary disabled>Start sign-in <span aria-hidden="true">→</span></button>
+<button type="button" class="playground-cancel" data-event="cancel" hidden>Cancel sign-in</button>
+</div>
+<div class="playground-code">
+<div class="playground-live"><span class="playground-live-dot"></span> What Forma is doing</div>
+<p class="playground-summary" data-summary>Ready to receive the sign-in request.</p>
+<div class="playground-saved"><span>Saved progress</span><strong data-ticket>Not started</strong></div>
+<details class="playground-details">
+<summary>Under the hood <span aria-hidden="true">+</span></summary>
+<p>A checkpoint is a saved place in the journey. Forma binds it to the original request, gives it an expiry and consumes it on resume so it cannot be reused.</p>
+<div class="snippet"><div class="snippet-label">Rust <span>API excerpt · pre-release</span></div><pre tabindex="0"><code data-code><span class="kw">let</span> ticket = journey.start(&amp;binding).await?;</code></pre></div>
+<div class="playground-trace"><p>SIMULATED TRACE</p><ol data-trace aria-live="polite"><li>Start a sign-in to see what happens.</li></ol></div>
+<p class="playground-test-label">Try a failure scenario</p>
+<div class="playground-controls" aria-label="Simulated failure scenarios">
+<button type="button" data-event="resume" hidden>Check before approval</button>
+<button type="button" data-event="replay" hidden>Reuse old ticket</button>
+<button type="button" data-event="expire" hidden>Simulate expiry</button>
+<button type="button" data-event="reset" hidden>Reset demo</button>
+</div>
+<p data-scenario-note>Start the demo to unlock failure scenarios.</p>
+<a class="playground-source" href="https://github.com/kevintatou/forma/pull/37">See the actual Rust checkpoint tests ↗</a>
+</details>
 </div>
 </div>
-<p class="playground-note">Browser-only simulation. No live authentication, personal data, tokens, or network calls during interaction.</p>
+<p class="playground-note">Safe browser-only simulation. No real accounts, tokens, credentials or identity server.</p>
 <noscript><p>Enable JavaScript to try the local simulation.</p></noscript>
+<div class="playground-next">
+<div><h4>Make it yours.</h4><p>Try the current Rust example on your machine. It registers a synthetic client and composes mock components; a deployable identity server is not released yet.</p></div>
+<details class="playground-run">
+<summary>Run locally <span aria-hidden="true">↗</span></summary>
+<div class="snippet"><div class="snippet-label">Terminal <span>Requires Git and Rust</span></div><pre tabindex="0"><code>git clone https://github.com/kevintatou/forma
+cd forma
+cargo run --locked -p forma --example local_application</code></pre></div>
+<a href="https://github.com/kevintatou/forma/blob/main/crates/forma/examples/local_application.rs">View complete example ↗</a>
+<p>One-click deployment is a future preview goal, not available today.</p>
+</details>
+</div>
 </div>
 <div class="examples-list">
 <article class="example"><div><h3>Create an application.</h3><p>A runnable Rust starter. No Docker, external database, identity provider or cloud account required for local development.</p></div><div class="snippet"><div class="snippet-label">Terminal <span>CLI concept</span></div><pre tabindex="0" aria-label="Proposed Forma project creation command"><code>forma new my-identity</code></pre></div></article>
