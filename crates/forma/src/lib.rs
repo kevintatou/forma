@@ -4,9 +4,14 @@
 //! authentication API is deliberately synthetic and must not serve real users.
 
 mod flow;
+mod journey;
 mod local;
 
 pub use flow::{SyntheticCheck, SyntheticFlow};
+pub use journey::{
+    JourneyBinding, JourneyError, JourneyProgress, JourneyTicket, ProviderProgress,
+    SyntheticExternalProvider, SyntheticJourney, SyntheticJourneyStore,
+};
 
 pub use local::{
     ClientId, LocalApplication, LocalClient, LocalError, LocalScope, LoopbackRedirect,
