@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><title>Forma local browser test</title>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Forma local sign-in</title><style>body{max-width:34rem;margin:10vh auto;padding:24px;font:18px/1.6 system-ui,sans-serif;color:#191720;background:#faf9f6}h1{font-size:42px;letter-spacing:-.05em;line-height:1.1}button{background:#191720;color:#fff;border:0;border-radius:32px;padding:14px 24px;font:inherit;cursor:pointer}small{color:#655f70}a{color:inherit}</style>
 <body data-result="pending">
-<p id="status">Running synthetic sign-in…</p>
+<small>Forma · Local-only development preview</small><h1>Sign in with Forma.</h1><p id="status">This journey uses a synthetic identity. No credentials required.</p><button id="start" type="button" hidden>Start sign-in</button><p><a href="/">Start over</a></p>
 <script>
 (async () => {
     const assert = (ok, msg) => { if (!ok) throw Error(msg); };
@@ -17,6 +17,13 @@
         assert(new URL(endpoint).origin === location.origin, 'unexpected endpoint origin');
     }
     if (location.pathname === '/') {
+        const start = document.getElementById('start');
+        start.hidden = false;
+        if (new URLSearchParams(location.search).get('auto') !== '1') {
+            await new Promise(resolve => start.addEventListener('click', resolve, {once:true}));
+        }
+        start.disabled = true;
+        document.getElementById('status').textContent = 'Running synthetic sign-in…';
         const verifier = random(), state = random(), nonce = random();
         sessionStorage.setItem('test-request', JSON.stringify({verifier, state, nonce}));
         const challenge = encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
