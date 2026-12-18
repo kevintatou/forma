@@ -13,6 +13,8 @@
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <link rel="stylesheet" href="/styles.css">
 <script src="/parallax.js" defer></script>
+<link rel="stylesheet" href="/journey-playground.css">
+<script type="module" src="/journey-playground.mjs"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -26,7 +28,7 @@
 <a class="status" href="#development"><span class="dot" aria-hidden="true"></span> In development <span aria-hidden="true">↗</span></a>
 <h1 id="hero-title">Identity,<br>composed<span class="violet">.</span></h1>
 <p class="intro">A framework for building<br>identity applications in code.</p>
-<div class="actions"><a class="button primary" href="#quickstart">See the quickstart <span aria-hidden="true">↓</span></a><a class="button quiet" href="https://github.com/kevintatou/forma">Explore source <span aria-hidden="true">↗</span></a></div>
+<div class="actions"><a class="button primary" href="#quickstart">Try the quickstart <span aria-hidden="true">↓</span></a><a class="button quiet" href="https://github.com/kevintatou/forma">Explore source <span aria-hidden="true">↗</span></a></div>
 
 </div>
 <div class="hero-art" aria-hidden="true"><img src="/assets/forma-flow.svg" alt="" width="1000" height="700"></div>
@@ -34,6 +36,35 @@
 </section>
 <section class="examples wrap" id="quickstart" aria-labelledby="quickstart-title">
 <div class="examples-heading"><div><p class="eyebrow">Quickstart concept / Rust</p><h2 id="quickstart-title">From zero to sign-in.</h2></div><p>Our goal: your first local sign-in in five minutes. Proposed commands and APIs; not yet available.</p></div>
+<div id="playground" aria-labelledby="playground-title">
+<h3 id="playground-title">Try a resumable sign-in.</h3>
+<p class="playground-intro">Start a journey, leave it waiting for a simulated e-ID approval, then resume it. Try an old checkpoint or let the journey expire.</p>
+<div class="playground-grid">
+<div class="playground-code">
+<div class="snippet"><div class="snippet-label">journey.rs <span>Illustrative Rust</span></div><pre tabindex="0"><code><span class="kw">let</span> ticket = journey.start(&amp;binding).await?;
+
+// Later, after the provider responds:
+journey.resume(ticket, &amp;binding).await?;</code></pre></div>
+<p>Forma owns the checkpoint. Your authentication component decides what happens next.</p>
+</div>
+<div class="playground-panel">
+<div class="playground-status" data-status role="status">Ready to start</div>
+<div class="playground-ticket" data-ticket>No active checkpoint</div>
+<div class="playground-controls" aria-label="Synthetic journey controls">
+<button type="button" class="main-action" data-event="start" disabled>Start sign-in</button>
+<button type="button" data-event="approve" disabled>Approve mock e-ID</button>
+<button type="button" class="main-action" data-event="resume" disabled>Resume / poll</button>
+<button type="button" data-event="replay" disabled>Try old ticket</button>
+<button type="button" data-event="cancel" disabled>Cancel</button>
+<button type="button" data-event="expire" disabled>Expire</button>
+<button type="button" data-event="reset" disabled>Reset</button>
+</div>
+<div class="playground-trace"><p>SIMULATED TRACE</p><ol data-trace aria-live="polite"><li>Start a journey to see its trace.</li></ol></div>
+</div>
+</div>
+<p class="playground-note">Browser-only simulation. No live authentication, personal data, tokens, or network calls during interaction.</p>
+<noscript><p>Enable JavaScript to try the local simulation.</p></noscript>
+</div>
 <div class="examples-list">
 <article class="example"><div><h3>Create an application.</h3><p>A runnable Rust starter. No Docker, external database, identity provider or cloud account required for local development.</p></div><div class="snippet"><div class="snippet-label">Terminal <span>CLI concept</span></div><pre tabindex="0" aria-label="Proposed Forma project creation command"><code>forma new my-identity</code></pre></div></article>
 <article class="example"><div><h3>Define your identity application.</h3><p>Define your client, scopes and sign-in flow in code. The starter includes a local callback client and an isolated demo user.</p></div><div class="snippet"><div class="snippet-label">src/main.rs <span>API concept</span></div><pre tabindex="0" aria-label="Proposed Rust identity application"><code><span class="kw">use</span> forma::prelude::*;
@@ -92,7 +123,7 @@ client.allow_scope(<span class="str">"admin"</span>, admin);</code></pre></div><
 forma inspect</code></pre></div></article></div>
 </section>
 <section class="development wrap" id="development" aria-labelledby="development-title">
-<div class="development-note"><div><p class="eyebrow">Where we are</p><h2 id="development-title">Taking shape.</h2><p>In specification and research. No runtime yet.<br>Rust first. Java SDK planned.</p></div><a class="button primary" href="https://github.com/kevintatou/forma">Follow on GitHub <span aria-hidden="true">↗</span></a></div>
+<div class="development-note"><div><p class="eyebrow">Where we are</p><h2 id="development-title">Taking shape.</h2><p>Native Rust SDK experiments underway. Not released yet.<br>Rust first. Java SDK planned.</p></div><a class="button primary" href="https://github.com/kevintatou/forma">Follow on GitHub <span aria-hidden="true">↗</span></a></div>
 </section>
 </main>
 <footer class="wrap footer"><a class="logo" href="/" aria-label="Forma home"><img src="/assets/forma-lockup.svg" width="115" height="35" alt="forma"></a><p>An open-source identity framework.</p><a href="https://github.com/kevintatou/forma">Source &amp; development <span aria-hidden="true">↗</span></a></footer>
