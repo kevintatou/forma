@@ -1,0 +1,31 @@
+name: Journey playground
+on:
+  pull_request:
+    paths:
+      - 'public/**'
+      - 'scripts/test_journey_playground.mjs'
+      - 'scripts/check_journey_browser.mjs'
+      - 'vercel.json'
+      - '.github/workflows/journey-playground.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'public/**'
+      - 'scripts/test_journey_playground.mjs'
+      - 'scripts/check_journey_browser.mjs'
+      - 'vercel.json'
+      - '.github/workflows/journey-playground.yml'
+permissions:
+  contents: read
+jobs:
+  playground:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: node --test scripts/test_journey_playground.mjs
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/forma-browser" --no-audit --no-fund --save-exact playwright@1.58.2
+          "$RUNNER_TEMP/forma-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - run: node scripts/check_journey_browser.mjs
+        env:
+          PLAYWRIGHT_PATH: ${{ runner.temp }}/forma-browser/node_modules/playwright/index.mjs
