@@ -12,8 +12,28 @@ pub enum ClaimValue {
 
 // These names are owned by the protocol/assurance layer, not enrichment.
 const PROTECTED_NAMES: &[&str] = &[
-    "iss", "sub", "aud", "exp", "nbf", "iat", "jti", "nonce", "azp", "auth_time", "acr", "amr",
-    "at_hash", "c_hash", "s_hash", "sid", "cnf", "act", "may_act", "scope", "client_id", "token_type",
+    "iss",
+    "sub",
+    "aud",
+    "exp",
+    "nbf",
+    "iat",
+    "jti",
+    "nonce",
+    "azp",
+    "auth_time",
+    "acr",
+    "amr",
+    "at_hash",
+    "c_hash",
+    "s_hash",
+    "sid",
+    "cnf",
+    "act",
+    "may_act",
+    "scope",
+    "client_id",
+    "token_type",
     "typ",
 ];
 
