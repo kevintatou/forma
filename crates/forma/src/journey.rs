@@ -325,7 +325,10 @@ impl<P: SyntheticExternalProvider> SyntheticJourney<P> {
         ticket: &JourneyTicket,
         binding: &JourneyBinding,
     ) -> Result<(), JourneyError> {
-        drop(self.store.take(ticket, binding, &self.client, self.version)?);
+        drop(
+            self.store
+                .take(ticket, binding, &self.client, self.version)?,
+        );
         Ok(())
     }
 }
