@@ -418,7 +418,9 @@ fn in_flight_poll_retains_capacity_until_completion_or_drop() {
     {
         let mut resume = pin!(journey.resume(&tickets[0], &binding));
         assert!(matches!(
-            resume.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+            resume
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop())),
             Poll::Pending
         ));
         assert!(matches!(
