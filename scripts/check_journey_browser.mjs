@@ -21,7 +21,7 @@ const server = createServer((req, res) => {
 let browser;
 try {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  browser = await chromium.launch();
+  browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
   for (const width of [320, 390, 1280]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: width === 390, hasTouch: width === 390 });
     const errors = [], requests = [];
@@ -42,21 +42,30 @@ try {
       assert.equal(await active.getAttribute('data-line'), line);
       assert.equal(await active.isVisible(), true);
     };
-    await inspector('Ready', 'start');
+    assert.equal(await page.locator('.playground-inspector-code').isVisible(), false);
+    assert.equal(await page.locator('.playground-advanced').isVisible(), false);
+    assert.equal(await page.locator('[data-summary]').isVisible(), true);
+    assert.match(await page.locator('[data-summary]').innerText(), /ready to start/);
     await click('Start sign-in →');
-    assert.equal(await status(), 'Waiting for your approval');
+    assert.equal(await status(), 'Waiting for e-ID approval');
+    assert.match(await page.locator('[data-summary]').innerText(), /saves your place.*approval arrives/);
+    assert.match(await page.locator('[data-description]').innerText(), /BankID.*fake provider/);
+    assert.equal(await page.locator('.playground-inspector-code').isVisible(), false);
+    await page.locator('.playground-details > summary').click();
     await inspector('Paused', 'wait');
     assert.match(await page.locator('[data-ticket]').innerText(), /Saved/);
-    await page.locator('.playground-details summary').click();
+    assert.equal(await page.locator('.playground-trace').isVisible(), false);
+    await page.locator('.playground-advanced > summary').click();
     await click('Check before approval');
     assert.match(await page.locator('[data-ticket]').innerText(), /#2/);
     await inspector('Pending · saved again', 'resume');
     await click('Reuse old ticket');
     assert.match(await page.locator('[data-trace]').innerText(), /rejected/);
     await inspector('Replay rejected', 'resume');
-    assert.equal(await status(), 'Waiting for your approval');
+    assert.equal(await status(), 'Waiting for e-ID approval');
     await click('Approve in mock e-ID →');
     assert.equal(await status(), 'You signed in!');
+    assert.match(await page.locator('[data-summary]').innerText(), /resumed your original request/);
     await inspector('Completed', 'resume');
     assert.match(await page.locator('[data-ticket]').innerText(), /cannot be reused/);
     await click('Reuse old ticket');
