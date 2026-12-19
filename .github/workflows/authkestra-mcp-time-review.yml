@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: kevintatou/authkestra
-          ref: 2d8eb26a865741ce9d88652455209f7f04a35677
+          ref: 9e51d39d00c3d14ab51ecf6f5a91004dc35193df
           persist-credentials: false
       - name: Record pinned source and environment
         run: |
