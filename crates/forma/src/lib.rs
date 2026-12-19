@@ -5,12 +5,17 @@
 
 mod claims;
 mod flow;
+mod journey;
 mod local;
 
 pub use claims::{
     ClaimTarget, ClaimValue, SyntheticClaimEnrichment, SyntheticClaims, SyntheticEnrichedIdentity,
 };
 pub use flow::{SyntheticCheck, SyntheticFlow};
+pub use journey::{
+    JourneyBinding, JourneyError, JourneyProgress, JourneyTicket, ProviderProgress,
+    SyntheticExternalProvider, SyntheticJourney, SyntheticJourneyStore,
+};
 
 pub use local::{
     ClientId, LocalApplication, LocalClient, LocalError, LocalScope, LoopbackRedirect,
