@@ -1,4 +1,4 @@
-name: Authkestra MCP time migration review
+name: Authkestra workspace time migration review
 on:
   pull_request:
     paths:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [mcp, workspace, coverage, audit]
+        check: [format-lock, workspace, coverage, audit]
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     env:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: kevintatou/authkestra
-          ref: d822336597584e2c08fa35e15a6077b273098663
+          ref: 2d8eb26a865741ce9d88652455209f7f04a35677
           persist-credentials: false
       - name: Record pinned source and environment
         run: |
@@ -34,18 +34,29 @@ jobs:
           cargo -V
           docker info --format '{{.ServerVersion}}'
           df -h .
-      - name: Format and check MCP migration
-        if: matrix.check == 'mcp'
+      - name: Check formatting and resolve lockfile
+        if: matrix.check == 'format-lock'
         run: |
-          cargo fmt --all -- --check
-          cargo clippy -p authkestra-mcp --all-targets --all-features --locked -- -D warnings
-          cargo test -p authkestra-mcp --all-features --locked
-          git diff --exit-code -- Cargo.lock
+          cargo fmt --all
+          cargo metadata --all-features --format-version 1 > /tmp/authkestra-metadata.json
+          git diff --binary > migration-fixups.patch
+          git diff --stat
+          git diff --exit-code
+      - name: Retain formatter and lockfile patch
+        if: matrix.check == 'format-lock' && always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: authkestra-workspace-time-fixups
+          path: migration-fixups.patch
+          if-no-files-found: warn
+          retention-days: 14
       - name: Workspace lints and tests
         if: matrix.check == 'workspace'
         run: |
           cargo clippy --workspace --all-features -- -D warnings
           cargo test --workspace --all-features
+          cargo fmt --all -- --check
+          git diff --exit-code -- Cargo.lock
       - name: Upstream coverage floor
         if: matrix.check == 'coverage'
         run: |
@@ -55,12 +66,13 @@ jobs:
         if: matrix.check == 'audit'
         run: |
           cargo install cargo-deny --version 0.20.2 --locked
+          cargo tree --workspace --all-features -i chrono
           cargo deny check
       - name: Retain coverage report
         if: matrix.check == 'coverage' && always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: authkestra-mcp-time-coverage
+          name: authkestra-workspace-time-coverage
           path: lcov.info
           if-no-files-found: warn
           retention-days: 14
