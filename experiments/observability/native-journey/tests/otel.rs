@@ -48,6 +48,7 @@ impl SyntheticExternalProvider for Mock {
     async fn begin(&self, _: &LocalClient) -> Result<String, JourneyError> {
         // Deliberately sensitive sentinel from a different target, excluded.
         tracing::info!(target: "app::mock", credential = "SENTINEL_PASSWORD");
+        tracing::info!(target: "forma::auth", credential = "SENTINEL_UNEXPECTED_EVENT");
         Ok("SENTINEL_CHECKPOINT".into())
     }
     async fn poll(
@@ -97,8 +98,17 @@ fn capture_journey(capture: Capture) {
         .with_tracer(provider.tracer("forma-journey-experiment"))
         .with_location(false)
         .with_threads(false)
+        .with_target(false)
+        .with_level(false)
         .with_tracked_inactivity(false)
-        .with_filter(filter_fn(|metadata| metadata.target() == "forma::auth"));
+        .with_filter(filter_fn(|metadata| {
+            metadata.is_span()
+                && metadata.target() == "forma::auth"
+                && matches!(metadata.name(),
+                    "forma.journey.start" | "forma.journey.resume" | "forma.journey.cancel" |
+                    "forma.provider.begin" | "forma.provider.poll")
+                && metadata.fields().iter().all(|field| field.name() == "outcome")
+        }));
     let subscriber = tracing_subscriber::registry().with(layer);
     tracing::subscriber::with_default(subscriber, run_journey);
     provider.shutdown().unwrap();
@@ -118,6 +128,7 @@ fn actual_open_telemetry_spans_have_safe_fields_and_provider_parentage() {
         let outcome = span.attributes.iter().find(|kv| kv.key.as_str() == "outcome").unwrap();
         assert!(matches!(outcome.value.as_str().as_ref(), "waiting" | "completed" | "checkpoint_unavailable" | "cancelled"));
         assert!(span.events.is_empty());
+        assert!(span.attributes.iter().all(|kv| kv.key.as_str() == "outcome"));
         assert!(!format!("{span:?}").contains("SENTINEL_"));
         if span.name.starts_with("forma.provider.") {
             assert!(spans.iter().any(|parent| {
