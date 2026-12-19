@@ -26,3 +26,27 @@ Not implemented: durable SDK binding/ticket codec, secure entropy, actual clock
 and rollback policy, store namespaces, typed provider serialization, reissuing a pending checkpoint with the same expiry,
 async integration, crash recovery during provider work, database permissions
 and at-rest protection. No alpha requirement is complete based on this spike.
+
+## Native provider experiment
+
+`native_journey` uses the actual Forma `SyntheticExternalProvider` and
+`LocalClient` contracts with a typed u8 mock provider checkpoint. Each command
+is a separate process. A successful poll atomically consumes the old
+checkpoint and reserves a new row with the original expiry before provider
+work; a crash between those stages leaves a non-resumable reservation until
+expiry. No database lock surrounds provider calls. Completion removes the
+reservation before returning the synthetic identity. Tests cover a complete
+two-poll journey across process exits, cancellation, binding/client/callback/
+scope/version/expiry rejection, concurrent replay and capacity conservation.
+
+```sh
+cargo run --locked --bin native_journey -- start /tmp/forma-demo.sqlite
+cargo run --locked --bin native_journey -- poll /tmp/forma-demo.sqlite 1
+cargo run --locked --bin native_journey -- poll /tmp/forma-demo.sqlite 2
+```
+
+Use a new empty database path; this fixture uses numeric row IDs, artificial
+time and fixed trusted bindings, never network credentials. It does not replace
+the SDK's in-memory `SyntheticJourney` or persist the OIDC request. No
+production provider, clock, async executor, encryption, or public deployment
+is supported. CI must verify the new path dependency and all regressions.
