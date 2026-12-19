@@ -1,56 +1,104 @@
-"""Generate a conservative traceability summary; no network access required."""
+"""Report requirements conservatively; recorded references are not verified evidence."""
 import json
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ID = r"FOR-\d{2}-\d{3}"
+ALPHA = {1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 19, 20}
+FIELDS = {"issue", "pr", "tests", "ci_run", "revision", "review", "release"}
 
-def render():
-    tracker = (ROOT / "docs/capability-map.md").read_text()
-    approved = {int(n) for n in re.findall(r"^(\d+)\. .* — Approved", tracker, re.M)}
-    alpha = {1,2,3,4,5,6,7,8,9,17,19,20}
+
+def load_requirements(root):
     requirements = {}
-    paths = sorted((ROOT / "openspec/changes").glob("*/specs/*/spec.md"))
-    paths += sorted((ROOT / "openspec/specs").glob("*/spec.md"))
+    paths = sorted((root / "openspec/changes").glob("*/specs/*/spec.md"))
+    paths += sorted((root / "openspec/specs").glob("*/spec.md"))
     for path in paths:
         for section in re.split(r"^### Requirement: ", path.read_text(), flags=re.M)[1:]:
             title = section.splitlines()[0]
-            m = re.search(r"^<!-- requirement-id: (" + ID + r") -->$", section, re.M)
-            if not m:
-                raise ValueError(f"Missing ID: {path}: {title}")
-            rid = m.group(1)
+            markers = re.findall(r"^<!-- requirement-id: (" + ID + r") -->$", section, re.M)
+            if len(markers) != 1 or not section.splitlines()[1:2] == [f"<!-- requirement-id: {markers[0]} -->"]:
+                raise ValueError(f"Expected one immediate ID: {path}: {title}")
+            rid = markers[0]
             if rid in requirements:
                 raise ValueError(f"Duplicate ID: {rid}")
+            if not 1 <= int(rid[4:6]) <= 32 or int(rid[-3:]) == 0:
+                raise ValueError(f"Invalid requirement ID: {rid}")
             requirements[rid] = title
-    evidence = json.loads((ROOT / "docs/requirement-evidence.json").read_text())
-    counts = dict.fromkeys(["planned","implemented","verified","released"], 0)
+    return requirements
+
+
+def no_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate evidence key: {key}")
+        result[key] = value
+    return result
+
+
+def positive_integer(value):
+    return type(value) is int and value > 0
+
+
+def validate_evidence(evidence, requirements, approved):
+    if not isinstance(evidence, dict):
+        raise ValueError("Evidence must be an object")
+    stages = {}
     for rid, record in evidence.items():
         if rid not in requirements:
             raise ValueError(f"Unknown requirement: {rid}")
-        required = ["issue", "pr", "tests", "ci_run", "revision", "review", "release"]
-        if not isinstance(record, dict) or set(record) - set(required):
+        if int(rid[4:6]) not in approved:
+            raise ValueError(f"Evidence for unapproved requirement: {rid}")
+        if not isinstance(record, dict) or set(record) - FIELDS:
             raise ValueError(f"Invalid evidence: {rid}")
-        gates = [bool(record.get("issue")), bool(record.get("pr")),
-                 all(record.get(k) for k in ("tests","ci_run","revision","review")),
-                 bool(record.get("release"))]
+        for key in ("issue", "pr", "ci_run", "review"):
+            if key in record and not positive_integer(record[key]):
+                raise ValueError(f"Invalid {key}: {rid}")
+        if "revision" in record and (not isinstance(record["revision"], str) or not re.fullmatch(r"[0-9a-f]{40}", record["revision"])):
+            raise ValueError(f"Invalid revision: {rid}")
+        if "tests" in record:
+            tests = record["tests"]
+            if not isinstance(tests, list) or not tests or any(not isinstance(t, str) or not t.strip() for t in tests) or len(tests) != len(set(tests)):
+                raise ValueError(f"Invalid tests: {rid}")
+        if "release" in record and (not isinstance(record["release"], str) or not record["release"].strip()):
+            raise ValueError(f"Invalid release: {rid}")
+        verification = {"tests", "ci_run", "revision", "review"}
+        if verification & record.keys() and not verification <= record.keys():
+            raise ValueError(f"Incomplete verification references: {rid}")
+        gates = ["issue" in record, "pr" in record, verification <= record.keys(), "release" in record]
         if any(gates[i] and not all(gates[:i]) for i in range(len(gates))):
             raise ValueError(f"Missing earlier lifecycle evidence: {rid}")
-        for key, gate in zip(counts, gates):
-            counts[key] += int(gate)
+        stages[rid] = sum(gates)
+    return stages
+
+
+def render(root=ROOT):
+    tracker = (root / "docs/capability-map.md").read_text()
+    approved = {int(n) for n in re.findall(r"^(\d+)\. .* — Approved", tracker, re.M)}
+    requirements = load_requirements(root)
+    evidence = json.loads((root / "docs/requirement-evidence.json").read_text(), object_pairs_hook=no_duplicate_keys)
+    stages = validate_evidence(evidence, requirements, approved)
     print("# Forma engineering progress")
-    print("\n- Engineering workshops agreed in principle: 5/5 (EW03–05 recorded in ADRs; review and implementation separate)")
-    print(f"\n- Workshops approved: {len(approved)}/32")
-    print(f"- Alpha workshops approved: {len(approved & alpha)}/12")
+    print("\n- Engineering workshops agreed in principle: 5/5")
+    print(f"- Workshops approved: {len(approved)}/32")
+    print(f"- Alpha workshops approved: {len(approved & ALPHA)}/12")
+    cloud = root / "docs/cloud-alpha.md"
+    if cloud.exists():
+        count = len(set(re.findall(r"^(C0[1-7])\. .* — Approved", cloud.read_text(), re.M)))
+        print(f"- Cloud workshops approved: {count}/7 (separate track)")
     print(f"- Approved requirements: {sum(int(r[4:6]) in approved for r in requirements)}")
-    for key, count in counts.items():
-        print(f"- {key.title()} (recorded evidence): {count}")
-    print("\nEvidence links require review; this report does not verify remote CI or releases.")
-    print("\n| Requirement | Title | Evidence |\n|---|---|---|")
+    labels = ["Planning", "Implementation", "Verification", "Release"]
+    for i, label in enumerate(labels, 1):
+        print(f"- {label} references recorded (not independently verified): {sum(s >= i for s in stages.values())}")
+    print("- Independently verified requirements: not evaluated by this offline report")
+    print("\nThis report validates reference structure, not remote PRs, CI runs, test coverage or releases. It is not a release gate.")
+    print("\n| Requirement | Title | Recorded evidence |\n|---|---|---|")
     for rid, title in sorted(requirements.items()):
-        record = evidence.get(rid, {})
-        status = "released" if record.get("release") else "verified" if record.get("ci_run") and record.get("review") and record.get("tests") and record.get("revision") else "implemented" if record.get("pr") else "planned" if record.get("issue") else "approved" if int(rid[4:6]) in approved else "draft"
+        stage = stages.get(rid, 0)
+        status = labels[stage - 1].lower() + " references recorded" if stage else "approved" if int(rid[4:6]) in approved else "draft"
         print(f"| {rid} | {title.replace('|', '/')} | {status} |")
+
 
 if __name__ == "__main__":
     render()

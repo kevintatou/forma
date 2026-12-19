@@ -1,0 +1,119 @@
+[
+  {
+    "id": "PREVIEW-01",
+    "title": "Code-owned local client registration",
+    "requirements": [
+      "FOR-02-010",
+      "FOR-05-001"
+    ],
+    "suite": "local_contract",
+    "tests": [
+      "explicit_registration_uses_local_defaults_and_allows_profile",
+      "duplicate_registration_preserves_existing_callback"
+    ],
+    "limits": "Synthetic public loopback client; no dynamic registrations or credentials."
+  },
+  {
+    "id": "PREVIEW-02",
+    "title": "Reject invalid local requests",
+    "requirements": [
+      "FOR-05-008",
+      "FOR-04-002"
+    ],
+    "suite": "local_contract",
+    "tests": [
+      "callback_construction_accepts_only_narrow_loopback_shape",
+      "unknown_client_and_redirect_mismatch_never_invoke_component",
+      "developer_denial_is_not_converted_to_identity"
+    ],
+    "limits": "Local validation only; not OAuth protocol validation."
+  },
+  {
+    "id": "PREVIEW-03",
+    "title": "Compose reusable authentication checks",
+    "requirements": [
+      "FOR-02-002",
+      "FOR-06-001",
+      "FOR-06-004"
+    ],
+    "suite": "flow_contract",
+    "tests": [
+      "required_checks_run_in_order_and_preserve_identity_across_clients",
+      "failed_first_check_stops_composition_without_returning_identity"
+    ],
+    "limits": "Synthetic authentication result; no session issuance."
+  },
+  {
+    "id": "PREVIEW-04",
+    "title": "Explicit conditional checks",
+    "requirements": [
+      "FOR-06-005",
+      "FOR-04-002"
+    ],
+    "suite": "flow_contract",
+    "tests": [
+      "conditional_checks_are_explicit_and_evaluated_once_per_request",
+      "conditional_decision_failure_stops_the_flow",
+      "required_conditional_check_failure_stops_the_flow"
+    ],
+    "limits": "Mock checks, no real MFA provider."
+  },
+  {
+    "id": "PREVIEW-05",
+    "title": "Protected claims and ordered enrichment",
+    "requirements": [
+      "FOR-04-001",
+      "FOR-02-002"
+    ],
+    "suite": "claim_composition",
+    "tests": [
+      "composes_in_order_and_keeps_targets_independent",
+      "duplicate_names_fail_closed_and_stop_later_components",
+      "required_failure_and_protected_claims_stop_composition",
+      "rejected_registration_never_invokes_an_enricher"
+    ],
+    "limits": "Proposed synthetic claims; no token signing or grant policy."
+  },
+  {
+    "id": "PREVIEW-06",
+    "title": "Suspend and resume mock external authentication",
+    "requirements": [
+      "FOR-06-002",
+      "FOR-06-003"
+    ],
+    "suite": "journey_contract",
+    "tests": [
+      "pause_reconstruct_runtime_resume_and_complete_without_restarting_provider"
+    ],
+    "limits": "In-memory store and mock provider; no process restart guarantee."
+  },
+  {
+    "id": "PREVIEW-07",
+    "title": "Reject invalid or replayed journey progress",
+    "requirements": [
+      "FOR-06-011",
+      "FOR-04-002"
+    ],
+    "suite": "journey_contract",
+    "tests": [
+      "wrong_binding_client_redirect_version_or_store_never_polls_provider",
+      "concurrent_resume_completes_at_most_once",
+      "abandoned_in_flight_resume_cannot_be_replayed"
+    ],
+    "limits": "Synthetic checkpoint boundary; not protocol/session conformance."
+  },
+  {
+    "id": "PREVIEW-08",
+    "title": "Expire or cancel pending journeys",
+    "requirements": [
+      "FOR-06-007",
+      "FOR-06-012"
+    ],
+    "suite": "journey_contract",
+    "tests": [
+      "cancellation_invalidates_checkpoint_without_polling",
+      "expired_checkpoint_never_invokes_provider"
+    ],
+    "limits": "Mock provider and in-memory state only."
+  }
+]
