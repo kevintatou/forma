@@ -165,7 +165,7 @@ fn run(db: &mut Connection, action: &str, ticket: Option<i64>) -> Result<String>
         }
         let id = binding.reserve(&tx, binding.now + 100)?;
         tx.commit()?;
-        match immediate(provider.begin(&binding.client)).and_then(|r| Ok(r?)) {
+        match immediate(provider.begin(&binding.client)).and_then(|r| r.map_err(Into::into)) {
             Ok(checkpoint) => activate(db, id, checkpoint, binding.now)?,
             Err(error) => {
                 release(db, id)?;
@@ -184,7 +184,7 @@ fn run(db: &mut Connection, action: &str, ticket: Option<i64>) -> Result<String>
     if action == "cancel" {
         return Ok("cancelled".into());
     }
-    match immediate(provider.poll(&binding.client, &mut checkpoint)).and_then(|r| Ok(r?)) {
+    match immediate(provider.poll(&binding.client, &mut checkpoint)).and_then(|r| r.map_err(Into::into)) {
         Ok(ProviderProgress::Waiting) => {
             activate(db, next, checkpoint, binding.now)?;
             Ok(format!("waiting:{next}"))
