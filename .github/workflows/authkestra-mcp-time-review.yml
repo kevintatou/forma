@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: kevintatou/authkestra
-          ref: fa8f03f65cf88c6528c287b28d9af378b71a0002
+          ref: fdefe208e81a845380d097d3f8b6588e50c212a0
           persist-credentials: false
       - name: Record pinned source and environment
         run: |
@@ -67,6 +67,9 @@ jobs:
         run: |
           cargo install cargo-deny --version 0.20.2 --locked
           cargo tree --workspace --all-features -i chrono
+          cargo tree -p authkestra-op --no-default-features --features rustls-aws-lc-rs -e normal --prefix none > /tmp/authkestra-op-runtime-tree.txt
+          if grep -E '^chrono v' /tmp/authkestra-op-runtime-tree.txt; then exit 1; fi
+          echo 'OP normal dependency tree is Chrono-free without optional Cedar features'
           cargo deny check
       - name: Retain coverage report
         if: matrix.check == 'coverage' && always()
