@@ -93,6 +93,18 @@ impl SyntheticClaims {
         }
     }
 
+    // Merge into an owned, unpublished result. A collision stops the entire
+    // enrichment operation; the caller never receives a partial claim set.
+    fn append(&mut self, other: Self) -> Result<(), LocalError> {
+        for (name, value) in other.access {
+            self.insert(ClaimTarget::AccessToken, name, value)?;
+        }
+        for (name, value) in other.id {
+            self.insert(ClaimTarget::IdToken, name, value)?;
+        }
+        Ok(())
+    }
+
     /// Inspect proposed values without granting mutation access.
     pub fn get(&self, target: ClaimTarget, name: &str) -> Option<&ClaimValue> {
         match target {
@@ -128,5 +140,62 @@ impl SyntheticEnrichedIdentity {
 
     pub fn claims(&self) -> &SyntheticClaims {
         &self.claims
+    }
+}
+
+/// Explicitly ordered, reusable synthetic claim enrichers.
+///
+/// Every component is required. Later components run only after earlier
+/// components succeed; a duplicate claim in the same target fails the entire
+/// operation. Separate targets may use the same name. This is not a token
+/// issuance policy and does not authorize any claim for a real grant.
+pub struct SyntheticClaimPipeline<E> {
+    enrichment: E,
+}
+
+impl<E: SyntheticClaimEnrichment> SyntheticClaimPipeline<E> {
+    pub fn new(enrichment: E) -> Self {
+        Self { enrichment }
+    }
+
+    /// Append another required, independently reusable component.
+    #[must_use]
+    pub fn then<N: SyntheticClaimEnrichment>(
+        self,
+        next: N,
+    ) -> SyntheticClaimPipeline<impl SyntheticClaimEnrichment> {
+        SyntheticClaimPipeline::new(Combined {
+            first: self.enrichment,
+            next,
+        })
+    }
+}
+
+impl<E: SyntheticClaimEnrichment> SyntheticClaimEnrichment for SyntheticClaimPipeline<E> {
+    fn enrich(
+        &self,
+        context: SyntheticContext<'_>,
+        identity: &SyntheticIdentity,
+    ) -> impl Future<Output = Result<SyntheticClaims, LocalError>> + Send {
+        self.enrichment.enrich(context, identity)
+    }
+}
+
+struct Combined<F, N> {
+    first: F,
+    next: N,
+}
+
+impl<F: SyntheticClaimEnrichment, N: SyntheticClaimEnrichment> SyntheticClaimEnrichment
+    for Combined<F, N>
+{
+    async fn enrich(
+        &self,
+        context: SyntheticContext<'_>,
+        identity: &SyntheticIdentity,
+    ) -> Result<SyntheticClaims, LocalError> {
+        let mut claims = self.first.enrich(context, identity).await?;
+        claims.append(self.next.enrich(context, identity).await?)?;
+        Ok(claims)
     }
 }
