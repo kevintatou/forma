@@ -89,3 +89,18 @@ fn interrupted_process_cannot_replay_or_resume_uncommitted_provider_progress() {
     assert_eq!(run(&db, "start", None), "capacity");
     assert_eq!(run(&db, "start-later", None), "waiting:10");
 }
+
+#[test]
+fn completion_requires_a_live_reservation_at_finalization() {
+    for action in ["poll-expired-during-work", "poll-lost-reservation"] {
+        let fixture = Fixture::new();
+        let db = fixture.db();
+        assert_eq!(run(&db, "start", None), "waiting:1");
+        assert_eq!(run(&db, "poll", Some(1)), "waiting:2");
+        let attempt = command(&db, action, Some(2)).output().unwrap();
+        assert!(!attempt.status.success());
+        assert!(attempt.stdout.is_empty());
+        assert_eq!(run(&db, "poll", Some(2)), "rejected");
+        assert_eq!(run(&db, "poll", Some(3)), "rejected");
+    }
+}

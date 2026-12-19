@@ -50,3 +50,8 @@ time and fixed trusted bindings, never network credentials. It does not replace
 the SDK's in-memory `SyntheticJourney` or persist the OIDC request. No
 production provider, clock, async executor, encryption, or public deployment
 is supported. CI must verify the new path dependency and all regressions.
+
+Completion also requires an atomic deletion of a still-live reservation at the
+fixture's completion time. Regression cases model expiry and lost reservation
+between poll admission and completion. The clock is still artificial; this
+is not proof of real-time provider deadlines or distributed clock safety.

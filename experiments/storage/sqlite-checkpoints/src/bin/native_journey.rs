@@ -157,6 +157,19 @@ fn release(db: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
+// Completion must atomically consume a still-live reservation. A cleanup
+// racing with provider completion must not return an authenticated subject.
+fn finalize(db: &Connection, id: i64, now: i64) -> Result<()> {
+    let count = db.execute(
+        "DELETE FROM native_journeys WHERE id=?1 AND checkpoint IS NULL AND expires>?2",
+        params![id, now],
+    )?;
+    if count != 1 {
+        return Err("fixture completion reservation unavailable".into());
+    }
+    Ok(())
+}
+
 fn run(db: &mut Connection, action: &str, ticket: Option<i64>) -> Result<String> {
     let binding = Binding::fixture(action)?;
     let provider = MockEid;
@@ -178,7 +191,7 @@ fn run(db: &mut Connection, action: &str, ticket: Option<i64>) -> Result<String>
         }
         return Ok(format!("waiting:{id}"));
     }
-    if !matches!(action, "poll" | "poll-later" | "interrupt" | "cancel" | "wrong-binding" | "wrong-client" | "wrong-callback" | "wrong-scope" | "wrong-version" | "expired") {
+    if !matches!(action, "poll" | "poll-later" | "interrupt" | "poll-expired-during-work" | "poll-lost-reservation" | "cancel" | "wrong-binding" | "wrong-client" | "wrong-callback" | "wrong-scope" | "wrong-version" | "expired") {
         return Err("unsupported fixture action".into());
     }
     let id = ticket.ok_or("fixture ticket required")?;
@@ -193,13 +206,23 @@ fn run(db: &mut Connection, action: &str, ticket: Option<i64>) -> Result<String>
     if action == "interrupt" {
         std::process::exit(75);
     }
+    // Deterministic test-only controls model a deadline crossing or external
+    // cleanup between provider invocation and finalization.
+    let finish_time = if action == "poll-expired-during-work" {
+        binding.now + 100
+    } else {
+        binding.now
+    };
+    if action == "poll-lost-reservation" {
+        release(db, next)?;
+    }
     match immediate(provider.poll(&binding.client, &mut checkpoint)).and_then(|r| r.map_err(Into::into)) {
         Ok(ProviderProgress::Waiting) => {
-            activate(db, next, checkpoint, binding.now)?;
+            activate(db, next, checkpoint, finish_time)?;
             Ok(format!("waiting:{next}"))
         }
         Ok(ProviderProgress::Completed(identity)) => {
-            release(db, next)?;
+            finalize(db, next, finish_time)?;
             Ok(format!("completed:{}", identity.subject()))
         }
         Err(error) => {
