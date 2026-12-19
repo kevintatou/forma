@@ -37,7 +37,7 @@ jobs:
           python3 scripts/preview_evidence.py | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Smoke-run native application example
         run: cargo run --locked -p forma --example local_application
-      - run: cargo doc --workspace --all-features --no-deps --locked
+      - name: Smoke-test generated synthetic developer project\n        run: bash scripts/smoke_cli.sh\n      - run: cargo doc --workspace --all-features --no-deps --locked
         env:
           RUSTDOCFLAGS: "-D warnings"
   dependencies:
