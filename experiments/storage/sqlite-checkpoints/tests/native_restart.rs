@@ -46,7 +46,7 @@ fn wrong_context_expiry_and_cancel_do_not_complete_authentication() {
     for action in ["wrong-binding", "wrong-client", "wrong-callback", "wrong-scope", "wrong-version", "expired"] {
         assert_eq!(run(&db, action, Some(1)), "rejected");
     }
-    assert_eq!(run(&db, "poll", Some(1)), "waiting:2");
+    assert_eq!(run(&db, "poll-later", Some(1)), "waiting:2");
     assert_eq!(run(&db, "expired", Some(2)), "rejected");
     assert_eq!(run(&db, "cancel", Some(2)), "cancelled");
     assert_eq!(run(&db, "poll", Some(2)), "rejected");
@@ -73,4 +73,19 @@ fn polling_retains_capacity_without_admitting_extra_journeys() {
     assert_eq!(run(&db, "start", None), "capacity");
     assert_eq!(run(&db, "poll", Some(9)), "completed:mock-external-user");
     assert_eq!(run(&db, "start", None), "waiting:11");
+}
+
+#[test]
+fn interrupted_process_cannot_replay_or_resume_uncommitted_provider_progress() {
+    let fixture = Fixture::new();
+    let db = fixture.db();
+    assert_eq!(run(&db, "start", None), "waiting:1");
+    assert_eq!(command(&db, "interrupt", Some(1)).output().unwrap().status.code(), Some(75));
+    assert_eq!(run(&db, "poll", Some(1)), "rejected");
+    assert_eq!(run(&db, "poll", Some(2)), "rejected");
+    for id in 3..=9 {
+        assert_eq!(run(&db, "start", None), format!("waiting:{id}"));
+    }
+    assert_eq!(run(&db, "start", None), "capacity");
+    assert_eq!(run(&db, "start-later", None), "waiting:10");
 }
