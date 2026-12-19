@@ -79,3 +79,23 @@ fn concurrent_processes_cannot_both_consume() {
     outcomes.sort();
     assert_eq!(outcomes, ["consumed", "rejected"]);
 }
+
+#[test]
+fn concurrent_admission_respects_capacity_and_expired_rows_are_reclaimed() {
+    let fixture = Fixture::new();
+    let db = fixture.db();
+    for id in 1..=7 {
+        assert_eq!(run(&db, "seed"), id.to_string());
+    }
+    let left = command(&db, "seed").stdout(Stdio::piped()).spawn().unwrap();
+    let right = command(&db, "seed").stdout(Stdio::piped()).spawn().unwrap();
+    let mut outcomes = [
+        result(left.wait_with_output().unwrap()),
+        result(right.wait_with_output().unwrap()),
+    ];
+    outcomes.sort();
+    assert_eq!(outcomes, ["8", "capacity"]);
+    assert_eq!(run(&db, "seed"), "capacity");
+    assert_eq!(run(&db, "seed-later"), "9");
+    assert_eq!(run(&db, "seed-later"), "10");
+}
