@@ -1,0 +1,66 @@
+name: Authkestra MCP time migration review
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/authkestra-mcp-time-review.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [mcp, workspace, coverage, audit]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: kevintatou/authkestra
+          ref: d822336597584e2c08fa35e15a6077b273098663
+          persist-credentials: false
+      - name: Record pinned source and environment
+        run: |
+          git rev-parse HEAD
+          rustup component add rustfmt clippy llvm-tools-preview
+          rustc -Vv
+          cargo -V
+          docker info --format '{{.ServerVersion}}'
+          df -h .
+      - name: Format and check MCP migration
+        if: matrix.check == 'mcp'
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy -p authkestra-mcp --all-targets --all-features --locked -- -D warnings
+          cargo test -p authkestra-mcp --all-features --locked
+          git diff --exit-code -- Cargo.lock
+      - name: Workspace lints and tests
+        if: matrix.check == 'workspace'
+        run: |
+          cargo clippy --workspace --all-features -- -D warnings
+          cargo test --workspace --all-features
+      - name: Upstream coverage floor
+        if: matrix.check == 'coverage'
+        run: |
+          cargo install cargo-llvm-cov --version 0.9.4 --locked
+          cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info --fail-under-lines 84
+      - name: Upstream dependency policy
+        if: matrix.check == 'audit'
+        run: |
+          cargo install cargo-deny --version 0.20.2 --locked
+          cargo deny check
+      - name: Retain coverage report
+        if: matrix.check == 'coverage' && always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: authkestra-mcp-time-coverage
+          path: lcov.info
+          if-no-files-found: warn
+          retention-days: 14
