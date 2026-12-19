@@ -170,3 +170,97 @@ fn registration_checks_precede_the_entire_flow() {
     ));
     assert!(trace.lock().unwrap().is_empty());
 }
+
+fn conditional_fixture(
+    decision_error: bool,
+    check_denies: bool,
+) -> (LocalApplication<impl SyntheticAuthentication>, Trace) {
+    let trace = Trace::default();
+    let decisions = trace.clone();
+    let flow = SyntheticFlow::new(Login {
+        trace: trace.clone(),
+        deny: false,
+    })
+    .then_if(
+        move |context, _identity| {
+            let client = context.client().id().as_str();
+            decisions
+                .lock()
+                .unwrap()
+                .push(("decision", client.to_owned()));
+            if decision_error {
+                Err(LocalError::AuthenticationDenied)
+            } else {
+                Ok(client == "web")
+            }
+        },
+        Check {
+            trace: trace.clone(),
+            name: "step-up",
+            deny: check_denies,
+        },
+    )
+    .then(Check {
+        trace: trace.clone(),
+        name: "final",
+        deny: false,
+    });
+    let mut app = LocalApplication::new(flow);
+    let redirect = LoopbackRedirect::new(([127, 0, 0, 1], 8080).into(), "/callback").unwrap();
+    app.register(LocalClient::new(id("web"), redirect.clone()))
+        .unwrap();
+    app.register(LocalClient::new(id("mobile"), redirect))
+        .unwrap();
+    (app, trace)
+}
+
+#[test]
+fn conditional_checks_are_explicit_and_evaluated_once_per_request() {
+    let (app, trace) = conditional_fixture(false, false);
+    for client in ["web", "mobile"] {
+        let identity = finish(app.authenticate_synthetic(&id(client), CALLBACK)).unwrap();
+        assert_eq!(identity.subject(), "synthetic-demo");
+    }
+    assert_eq!(
+        *trace.lock().unwrap(),
+        [
+            ("login", "web".to_owned()),
+            ("decision", "web".to_owned()),
+            ("step-up", "web".to_owned()),
+            ("final", "web".to_owned()),
+            ("login", "mobile".to_owned()),
+            ("decision", "mobile".to_owned()),
+            ("final", "mobile".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn conditional_decision_failure_stops_the_flow() {
+    let (app, trace) = conditional_fixture(true, false);
+    assert!(matches!(
+        finish(app.authenticate_synthetic(&id("web"), CALLBACK)),
+        Err(LocalError::AuthenticationDenied)
+    ));
+    assert_eq!(
+        *trace.lock().unwrap(),
+        [("login", "web".to_owned()), ("decision", "web".to_owned())]
+    );
+}
+
+#[test]
+fn required_conditional_check_failure_stops_the_flow() {
+    let (app, trace) = conditional_fixture(false, true);
+    assert!(matches!(
+        finish(app.authenticate_synthetic(&id("web"), CALLBACK)),
+        Err(LocalError::AuthenticationDenied)
+    ));
+    assert_eq!(
+        *trace.lock().unwrap(),
+        [
+            ("login", "web".to_owned()),
+            ("decision", "web".to_owned()),
+            ("step-up", "web".to_owned()),
+        ]
+    );
+}
