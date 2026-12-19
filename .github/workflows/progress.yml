@@ -9,7 +9,13 @@ jobs:
   progress:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Test requirement and preview evidence validators
+        run: |
+          python3 -m unittest discover -s tests -p 'test_progress.py' -v
+          python3 -m unittest discover -s tests -p 'test_preview_evidence.py' -v
       - name: Validate requirement IDs and summarize evidence
         run: |
           python3 scripts/progress.py > progress.md
