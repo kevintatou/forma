@@ -4,7 +4,7 @@ use forma::{
     SyntheticJourney, SyntheticJourneyStore,
 };
 use std::{
-    future::{Future, pending, ready},
+    future::{Future, pending},
     num::NonZeroU32,
     pin::pin,
     sync::{
@@ -39,6 +39,7 @@ enum Mode {
     Complete,
     Deny,
     StartFailure,
+    StartNever,
     Never,
 }
 
@@ -62,16 +63,13 @@ impl MockExternal {
 impl SyntheticExternalProvider for MockExternal {
     type Checkpoint = u8;
 
-    fn begin(
-        &self,
-        _client: &LocalClient,
-    ) -> impl Future<Output = Result<u8, JourneyError>> + Send {
+    async fn begin(&self, _client: &LocalClient) -> Result<u8, JourneyError> {
         self.begins.fetch_add(1, Ordering::SeqCst);
-        ready(if matches!(self.mode, Mode::StartFailure) {
-            Err(JourneyError::ProviderFailure)
-        } else {
-            Ok(0)
-        })
+        match self.mode {
+            Mode::StartFailure => Err(JourneyError::ProviderFailure),
+            Mode::StartNever => pending().await,
+            _ => Ok(0),
+        }
     }
 
     async fn poll(
@@ -370,4 +368,70 @@ fn pending_store_is_bounded_and_invalid_timeouts_are_rejected() {
     ));
     runtime.cancel(&tickets[0], &binding).unwrap();
     assert!(finish(runtime.start(&binding)).is_ok());
+}
+
+#[test]
+fn capacity_is_reserved_before_provider_start_and_released_after_drop() {
+    let store = SyntheticJourneyStore::new();
+    let provider = MockExternal::new(Mode::Complete);
+    let normal = runtime(provider.clone(), client("demo", 8080), 1, store.clone());
+    let slow = runtime(
+        MockExternal::new(Mode::StartNever),
+        client("demo", 8080),
+        1,
+        store,
+    );
+    let binding = JourneyBinding::new();
+    let tickets: Vec<_> = (0..127)
+        .map(|_| finish(normal.start(&binding)).unwrap())
+        .collect();
+    {
+        let mut start = pin!(slow.start(&binding));
+        assert!(matches!(
+            start.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Pending
+        ));
+        assert!(matches!(
+            finish(normal.start(&binding)),
+            Err(JourneyError::Capacity)
+        ));
+        assert_eq!(provider.begins.load(Ordering::SeqCst), 127);
+    }
+    let final_ticket = finish(normal.start(&binding)).unwrap();
+    normal.cancel(&final_ticket, &binding).unwrap();
+    normal.cancel(&tickets[0], &binding).unwrap();
+}
+
+#[test]
+fn in_flight_poll_retains_capacity_until_completion_or_drop() {
+    let provider = MockExternal::new(Mode::Never);
+    let journey = runtime(
+        provider.clone(),
+        client("demo", 8080),
+        1,
+        SyntheticJourneyStore::new(),
+    );
+    let binding = JourneyBinding::new();
+    let tickets: Vec<_> = (0..128)
+        .map(|_| finish(journey.start(&binding)).unwrap())
+        .collect();
+    {
+        let mut resume = pin!(journey.resume(&tickets[0], &binding));
+        assert!(matches!(
+            resume
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Pending
+        ));
+        assert!(matches!(
+            finish(journey.start(&binding)),
+            Err(JourneyError::Capacity)
+        ));
+        assert_eq!(provider.begins.load(Ordering::SeqCst), 128);
+    }
+    assert!(matches!(
+        finish(journey.resume(&tickets[0], &binding)),
+        Err(JourneyError::UnknownCheckpoint)
+    ));
+    assert!(finish(journey.start(&binding)).is_ok());
 }

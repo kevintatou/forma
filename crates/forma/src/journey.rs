@@ -104,6 +104,7 @@ struct Record<C> {
 
 struct Entries<C> {
     next: u64,
+    in_flight: usize,
     records: BTreeMap<u64, Record<C>>,
 }
 
@@ -129,6 +130,7 @@ impl<C> Default for SyntheticJourneyStore<C> {
             owner: Arc::new(()),
             entries: Arc::new(Mutex::new(Entries {
                 next: 0,
+                in_flight: 0,
                 records: BTreeMap::new(),
             })),
         }
@@ -140,25 +142,22 @@ impl<C> SyntheticJourneyStore<C> {
         Self::default()
     }
 
-    fn put(&self, record: Record<C>) -> Result<JourneyTicket, JourneyError> {
+    // Reserve capacity before invoking application code. The guard releases
+    // the slot on all exits, including cancellation of an async future.
+    fn reserve(&self) -> Result<Reservation<C>, JourneyError> {
         let mut entries = self
             .entries
             .lock()
             .map_err(|_| JourneyError::StateUnavailable)?;
         let now = Instant::now();
-        if record.expires <= now {
-            return Err(JourneyError::Expired);
-        }
         entries.records.retain(|_, record| record.expires > now);
-        if entries.records.len() >= MAX_PENDING {
+        if entries.records.len() + entries.in_flight >= MAX_PENDING {
             return Err(JourneyError::Capacity);
         }
-        let id = entries.next;
-        entries.next = id.checked_add(1).ok_or(JourneyError::StateUnavailable)?;
-        entries.records.insert(id, record);
-        Ok(JourneyTicket {
-            store: self.owner.clone(),
-            id,
+        entries.in_flight += 1;
+        Ok(Reservation {
+            store: self.clone(),
+            active: true,
         })
     }
 
@@ -171,7 +170,7 @@ impl<C> SyntheticJourneyStore<C> {
         binding: &JourneyBinding,
         client: &LocalClient,
         version: NonZeroU32,
-    ) -> Result<Record<C>, JourneyError> {
+    ) -> Result<(Record<C>, Reservation<C>), JourneyError> {
         if !Arc::ptr_eq(&self.owner, &ticket.store) {
             return Err(JourneyError::UnknownCheckpoint);
         }
@@ -193,10 +192,58 @@ impl<C> SyntheticJourneyStore<C> {
         if record.version != version {
             return Err(JourneyError::IncompatibleVersion);
         }
-        entries
+        let record = entries
             .records
             .remove(&ticket.id)
-            .ok_or(JourneyError::UnknownCheckpoint)
+            .ok_or(JourneyError::UnknownCheckpoint)?;
+        // Transfer the pending slot to the in-flight provider invocation
+        // atomically; another start cannot steal capacity during a poll.
+        entries.in_flight += 1;
+        Ok((
+            record,
+            Reservation {
+                store: self.clone(),
+                active: true,
+            },
+        ))
+    }
+}
+
+struct Reservation<C> {
+    store: SyntheticJourneyStore<C>,
+    active: bool,
+}
+
+impl<C> Reservation<C> {
+    fn put(mut self, record: Record<C>) -> Result<JourneyTicket, JourneyError> {
+        let mut entries = self
+            .store
+            .entries
+            .lock()
+            .map_err(|_| JourneyError::StateUnavailable)?;
+        if record.expires <= Instant::now() {
+            return Err(JourneyError::Expired);
+        }
+        let id = entries.next;
+        entries.next = id.checked_add(1).ok_or(JourneyError::StateUnavailable)?;
+        entries.records.insert(id, record);
+        entries.in_flight -= 1;
+        self.active = false;
+        Ok(JourneyTicket {
+            store: self.store.owner.clone(),
+            id,
+        })
+    }
+}
+
+impl<C> Drop for Reservation<C> {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        if let Ok(mut entries) = self.store.entries.lock() {
+            entries.in_flight -= 1;
+        }
     }
 }
 
@@ -236,8 +283,9 @@ impl<P: SyntheticExternalProvider> SyntheticJourney<P> {
         let expires = Instant::now()
             .checked_add(self.ttl)
             .ok_or(JourneyError::InvalidTimeout)?;
+        let slot = self.store.reserve()?;
         let checkpoint = self.provider.begin(&self.client).await?;
-        self.store.put(Record {
+        slot.put(Record {
             binding: binding.clone(),
             client: self.client.clone(),
             version: self.version,
@@ -254,7 +302,7 @@ impl<P: SyntheticExternalProvider> SyntheticJourney<P> {
         ticket: &JourneyTicket,
         binding: &JourneyBinding,
     ) -> Result<JourneyProgress, JourneyError> {
-        let mut record = self
+        let (mut record, slot) = self
             .store
             .take(ticket, binding, &self.client, self.version)?;
         let result = self
@@ -265,7 +313,7 @@ impl<P: SyntheticExternalProvider> SyntheticJourney<P> {
             return Err(JourneyError::Expired);
         }
         match result {
-            ProviderProgress::Waiting => Ok(JourneyProgress::Waiting(self.store.put(record)?)),
+            ProviderProgress::Waiting => Ok(JourneyProgress::Waiting(slot.put(record)?)),
             ProviderProgress::Completed(identity) => Ok(JourneyProgress::Completed(identity)),
         }
     }
@@ -277,8 +325,10 @@ impl<P: SyntheticExternalProvider> SyntheticJourney<P> {
         ticket: &JourneyTicket,
         binding: &JourneyBinding,
     ) -> Result<(), JourneyError> {
-        self.store
-            .take(ticket, binding, &self.client, self.version)?;
+        drop(
+            self.store
+                .take(ticket, binding, &self.client, self.version)?,
+        );
         Ok(())
     }
 }
