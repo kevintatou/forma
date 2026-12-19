@@ -82,3 +82,15 @@
 @media(max-width:650px){.playground-story{min-height:0;padding:4px 0 18px}.playground-panel{padding-bottom:14px}.playground-code{padding-top:12px}.playground-connection{margin-bottom:12px}.playground-inspector-code pre{font-size:11px}.playground-line{padding:5px 10px}}
 @media(prefers-reduced-motion:reduce){.playground-line{transition:none}}
 @media(min-width:651px){.playground-connection-arrow{display:inline-block;transform:rotate(-90deg)}}
+
+/* Keep the default view short. Code and diagnostic controls are opt-in. */
+.playground-code{display:flex;flex-direction:column;justify-content:center}
+.playground-code .playground-summary{font-size:15px;line-height:1.55;margin:12px 0 8px;max-width:38ch}
+.playground-details{border-top:1px solid #393440}
+.playground-advanced{margin-top:8px}
+.playground-details[open]>summary span{transform:rotate(45deg)}
+.playground-advanced:not([open])>summary span{transform:none}
+.playground-advanced[open]>summary span{transform:rotate(45deg)}
+.playground-advanced summary{font-size:13px;font-weight:500;color:#c5bdcf}
+.playground-code .playground-saved{margin-top:10px}
+@media(max-width:650px){.playground-code{padding:16px 18px}.playground-code .playground-summary{font-size:14px}.playground-details:not([open]){margin-top:4px}}
