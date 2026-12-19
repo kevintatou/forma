@@ -17,12 +17,12 @@ const controls = [...root.querySelectorAll('button[data-event]')];
 let state = initial();
 
 const views = {
-  idle: ['Sign in to your demo app', 'No account needed. Start a mock identity check.', 'Start sign-in', 'Ready to receive the sign-in request.', 'Not started', '→', 0],
-  waiting: ['Waiting for your approval', 'Imagine switching to your e-ID app. Your progress is saved here.', 'Approve in mock e-ID', 'Forma saved the journey and is waiting for the provider.', 'Saved · waiting', '…', 1],
-  approved: ['Identity check approved', 'The mock provider approved your request.', 'Continue', 'Forma can now resume the original journey.', 'Saved · approved', '✓', 1],
-  completed: ['You signed in!', 'Your mock identity check is complete. No real session or token was issued.', 'Try again', 'Forma resumed the journey and used up the saved checkpoint.', 'Used · cannot be reused', '✓', 2],
-  cancelled: ['Sign-in cancelled', 'Nothing was authenticated. You can start again.', 'Start again', 'Forma removed the saved progress and stopped the journey.', 'Cancelled', '×', 1],
-  expired: ['Sign-in expired', 'Your saved progress timed out. Start a new sign-in.', 'Start again', 'Forma rejected the expired checkpoint and stopped the journey.', 'Expired', '×', 1],
+  idle: ['Sign in to your demo app', 'No account needed. Start a mock identity check.', 'Start sign-in', 'Forma is ready to start your sign-in.', 'Not started', '→', 0],
+  waiting: ['Waiting for e-ID approval', 'Imagine opening BankID and approving the request. This demo uses a fake provider.', 'Approve in mock e-ID', 'Forma saves your place while the identity provider is pending. It can resume once approval arrives.', 'Saved · waiting', '…', 1],
+  approved: ['Identity check approved', 'The mock provider approved your request.', 'Continue', 'Your approval is ready. Forma can continue where you left off.', 'Saved · approved', '✓', 1],
+  completed: ['You signed in!', 'The mock provider approved your identity. No real session or token was issued.', 'Try again', 'Forma resumed your original request instead of restarting authentication.', 'Used · cannot be reused', '✓', 2],
+  cancelled: ['Sign-in cancelled', 'Nothing was authenticated. You can start again.', 'Start again', 'Forma cleared your progress. Nothing was authenticated.', 'Cancelled', '×', 1],
+  expired: ['Sign-in expired', 'Your saved progress timed out. Start a new sign-in.', 'Start again', 'Your saved progress has expired. Forma requires a new sign-in.', 'Expired', '×', 1],
 };
 
 // The inspector is a projection of the same simulated state as the login.
@@ -64,8 +64,8 @@ function render(action = 'reset') {
     if (line.dataset.active === 'true') line.setAttribute('aria-current', 'step');
     else line.removeAttribute('aria-current');
   }
-  if (replay) summary.textContent = 'Forma rejected the old checkpoint. Your sign-in state did not change.';
-  else if (polling) summary.textContent = 'The provider is still waiting. Forma saved a new checkpoint for the same journey.';
+  if (replay) summary.textContent = 'Old sign-in progress cannot be reused. Your current sign-in is unchanged.';
+  else if (polling) summary.textContent = 'The identity provider is still pending. Forma saves your updated progress.';
   trace.replaceChildren(...(state.history.length ? state.history : ['Start a sign-in to see what happens.']).map(message => {
     const item = document.createElement('li');
     item.textContent = message;
