@@ -9,7 +9,8 @@ mod journey;
 mod local;
 
 pub use claims::{
-    ClaimTarget, ClaimValue, SyntheticClaimEnrichment, SyntheticClaims, SyntheticEnrichedIdentity,
+    ClaimTarget, ClaimValue, SyntheticClaimEnrichment, SyntheticClaimPipeline, SyntheticClaims,
+    SyntheticEnrichedIdentity,
 };
 pub use flow::{SyntheticCheck, SyntheticFlow};
 pub use journey::{
