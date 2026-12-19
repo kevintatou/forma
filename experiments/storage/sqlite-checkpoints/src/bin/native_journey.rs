@@ -98,7 +98,11 @@ impl Binding {
             scope_key,
             transaction: if action == "wrong-binding" { "other" } else { "fixture" },
             version: if action == "wrong-version" { 2 } else { 1 },
-            now: if action == "expired" { 200 } else { 100 },
+            now: match action {
+                "expired" | "start-later" => 200,
+                "poll-later" => 150,
+                _ => 100,
+            },
         })
     }
 
@@ -156,7 +160,7 @@ fn release(db: &Connection, id: i64) -> Result<()> {
 fn run(db: &mut Connection, action: &str, ticket: Option<i64>) -> Result<String> {
     let binding = Binding::fixture(action)?;
     let provider = MockEid;
-    if action == "start" {
+    if matches!(action, "start" | "start-later") {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM native_journeys WHERE expires<=?1", [binding.now])?;
         let count = tx.query_row("SELECT COUNT(*) FROM native_journeys", [], |row| row.get::<_, i64>(0))?;
@@ -174,7 +178,7 @@ fn run(db: &mut Connection, action: &str, ticket: Option<i64>) -> Result<String>
         }
         return Ok(format!("waiting:{id}"));
     }
-    if !matches!(action, "poll" | "cancel" | "wrong-binding" | "wrong-client" | "wrong-callback" | "wrong-scope" | "wrong-version" | "expired") {
+    if !matches!(action, "poll" | "poll-later" | "interrupt" | "cancel" | "wrong-binding" | "wrong-client" | "wrong-callback" | "wrong-scope" | "wrong-version" | "expired") {
         return Err("unsupported fixture action".into());
     }
     let id = ticket.ok_or("fixture ticket required")?;
@@ -183,6 +187,11 @@ fn run(db: &mut Connection, action: &str, ticket: Option<i64>) -> Result<String>
     };
     if action == "cancel" {
         return Ok("cancelled".into());
+    }
+    // Test-only abrupt process termination after commit and before invoking
+    // provider code. No destructor or cleanup runs in this branch.
+    if action == "interrupt" {
+        std::process::exit(75);
     }
     match immediate(provider.poll(&binding.client, &mut checkpoint)).and_then(|r| r.map_err(Into::into)) {
         Ok(ProviderProgress::Waiting) => {
