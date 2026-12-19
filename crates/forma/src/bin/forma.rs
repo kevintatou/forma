@@ -19,7 +19,9 @@ fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name.as_bytes()[0].is_ascii_lowercase()
-        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         && name != "forma"
         && name != "test"
 }
@@ -46,7 +48,10 @@ fn cargo(project: &Path, arguments: &[&str]) -> Result<()> {
 
 fn scaffold(name: &str, sdk: &Path) -> Result<()> {
     if !valid_name(name) {
-        return Err("use a lowercase project name with letters, digits and hyphens (not forma or test)".into());
+        return Err(
+            "use a lowercase project name with letters, digits and hyphens (not forma or test)"
+                .into(),
+        );
     }
     let sdk = sdk.canonicalize()?;
     if !sdk.join("Cargo.toml").is_file() || !sdk.join("src/lib.rs").is_file() {
@@ -65,8 +70,14 @@ fn scaffold(name: &str, sdk: &Path) -> Result<()> {
         "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[dependencies]\nforma = {{ path = \"{sdk}\", version = \"=0.1.0\" }}\n\n[lints.rust]\nunsafe_code = \"forbid\"\n"
     );
     write_new(&project.join("Cargo.toml"), &manifest)?;
-    write_new(&project.join("src/main.rs"), include_str!("../../templates/main.rs"))?;
-    write_new(&project.join("rust-toolchain.toml"), include_str!("../../../../rust-toolchain.toml"))?;
+    write_new(
+        &project.join("src/main.rs"),
+        include_str!("../../templates/main.rs"),
+    )?;
+    write_new(
+        &project.join("rust-toolchain.toml"),
+        include_str!("../../../../rust-toolchain.toml"),
+    )?;
     write_new(&project.join(".gitignore"), "/target/\n")?;
     cargo(project, &["generate-lockfile", "--offline"])?;
     println!("Created {name}. Run: cd {name} && forma dev");
@@ -92,7 +103,10 @@ fn run(args: &[String]) -> Result<()> {
             match command.as_str() {
                 "dev" => cargo(&project, &["run", "--offline", "--locked"])?,
                 "test" => cargo(&project, &["test", "--offline", "--locked"])?,
-                _ => cargo(&project, &["run", "--offline", "--locked", "--", "--inspect"])?,
+                _ => cargo(
+                    &project,
+                    &["run", "--offline", "--locked", "--", "--inspect"],
+                )?,
             }
         }
         _ => return Err(format!("invalid arguments\n{HELP}").into()),
