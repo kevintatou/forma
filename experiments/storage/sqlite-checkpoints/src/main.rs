@@ -1,6 +1,6 @@
 //! Storage experiment only. Fixed synthetic fixtures; no network, credentials,
 //! token generation, or production authentication. Not a public SDK contract.
-use rusqlite::{Connection, Result, params};
+use rusqlite::{Connection, Result, TransactionBehavior, params};
 use std::{env, path::Path, process::ExitCode, time::Duration};
 
 fn open(path: &Path) -> Result<Connection> {
@@ -20,13 +20,22 @@ fn open(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-fn seed(db: &Connection) -> Result<i64> {
-    db.execute(
+// A deliberately small fixture cap. Cleanup, admission and insert run in a
+// single write transaction so independent processes cannot overbook storage.
+const CAPACITY: i64 = 8;
+
+fn seed(db: &mut Connection, now: i64) -> Result<Option<i64>> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute("DELETE FROM checkpoints WHERE expires <= ?1", [now])?;
+    let inserted = tx.execute(
         "INSERT INTO checkpoints(binding,client,callback,version,expires,checkpoint)
-         VALUES (?1,?2,?3,?4,?5,?6)",
-        params!["fixture-binding", "demo", "fixture-callback", 1, 200, 42],
+         SELECT ?1,?2,?3,?4,?5,?6
+         WHERE (SELECT COUNT(*) FROM checkpoints) < ?7",
+        params!["fixture-binding", "demo", "fixture-callback", 1, now + 100, 42, CAPACITY],
     )?;
-    Ok(db.last_insert_rowid())
+    let id = (inserted == 1).then(|| tx.last_insert_rowid());
+    tx.commit()?;
+    Ok(id)
 }
 
 // DELETE ... RETURNING is one atomic write, including the complete binding
@@ -63,9 +72,12 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let result: Result<String> = (|| {
-        let db = open(Path::new(&args[2]))?;
+        let mut db = open(Path::new(&args[2]))?;
         match action {
-            "seed" => Ok(seed(&db)?.to_string()),
+            "seed" | "seed-later" => {
+                let now = if action == "seed" { 100 } else { 200 };
+                Ok(seed(&mut db, now)?.map_or_else(|| "capacity".to_owned(), |id| id.to_string()))
+            }
             "take" | "cancel" | "wrong-binding" | "wrong-client" | "wrong-callback"
             | "wrong-version" | "expired" => {
                 let record = consume(&db, action)?;
