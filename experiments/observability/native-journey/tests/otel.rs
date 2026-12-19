@@ -19,6 +19,10 @@ use std::{
 };
 use tracing_subscriber::{Layer, filter::filter_fn, layer::SubscriberExt};
 
+// Subscriber dispatch changes can invalidate shared tracing callsite caches.
+// Keep the enabled/disabled fixture cases isolated from each other.
+static DISPATCH_TEST: Mutex<()> = Mutex::new(());
+
 #[derive(Clone, Debug, Default)]
 struct Capture {
     spans: Arc<Mutex<Vec<SpanData>>>,
@@ -143,6 +147,7 @@ fn capture_journey(capture: Capture) {
 
 #[test]
 fn actual_open_telemetry_spans_have_safe_fields_and_provider_parentage() {
+    let _guard = DISPATCH_TEST.lock().unwrap();
     let capture = Capture::default();
     capture_journey(capture.clone());
     let spans = capture.spans.lock().unwrap();
@@ -194,6 +199,7 @@ fn actual_open_telemetry_spans_have_safe_fields_and_provider_parentage() {
 
 #[test]
 fn disabled_telemetry_and_exporter_failure_do_not_change_journey_result() {
+    let _guard = DISPATCH_TEST.lock().unwrap();
     run_journey();
     capture_journey(Capture {
         fail: true,
