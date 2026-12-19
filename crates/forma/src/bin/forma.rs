@@ -1,0 +1,138 @@
+//! Source-checkout developer CLI for the synthetic preview.
+use std::{
+    env, fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, ExitCode},
+};
+
+const HELP: &str = "Forma source preview (synthetic only; no HTTP server or tokens)\n\
+    forma new NAME [--sdk-path PATH]\n\
+    forma dev\n\
+    forma test\n\
+    forma inspect\n\
+    Run dev, test and inspect from the generated project directory.";
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.as_bytes()[0].is_ascii_lowercase()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && name != "forma"
+        && name != "test"
+}
+
+fn write_new(path: &Path, contents: &str) -> Result<()> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?
+        .write_all(contents.as_bytes())?;
+    Ok(())
+}
+
+fn cargo(project: &Path, arguments: &[&str]) -> Result<()> {
+    let status = Command::new("cargo")
+        .current_dir(project)
+        .args(arguments)
+        .status()?;
+    if !status.success() {
+        return Err("Cargo command failed; see diagnostics above".into());
+    }
+    Ok(())
+}
+
+fn scaffold(name: &str, sdk: &Path) -> Result<()> {
+    if !valid_name(name) {
+        return Err(
+            "use a lowercase project name with letters, digits and hyphens (not forma or test)"
+                .into(),
+        );
+    }
+    let sdk = sdk.canonicalize()?;
+    if !sdk.join("Cargo.toml").is_file() || !sdk.join("src/lib.rs").is_file() {
+        return Err("SDK path must point at the Forma SDK crate (crates/forma)".into());
+    }
+    let sdk = sdk.to_str().ok_or("SDK path must be UTF-8")?;
+    if sdk.chars().any(char::is_control) {
+        return Err("SDK path contains control characters".into());
+    }
+    let sdk = sdk.replace('\\', "\\\\").replace('"', "\\\"");
+    let project = Path::new(name);
+    // Never overwrite or merge into an existing directory, including symlinks.
+    fs::create_dir(project)?;
+    fs::create_dir(project.join("src"))?;
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[dependencies]\nforma = {{ path = \"{sdk}\", version = \"=0.1.0\" }}\n\n[lints.rust]\nunsafe_code = \"forbid\"\n"
+    );
+    write_new(&project.join("Cargo.toml"), &manifest)?;
+    write_new(
+        &project.join("src/main.rs"),
+        include_str!("../../templates/main.rs"),
+    )?;
+    write_new(
+        &project.join("rust-toolchain.toml"),
+        include_str!("../../../../rust-toolchain.toml"),
+    )?;
+    write_new(&project.join(".gitignore"), "/target/\n")?;
+    cargo(project, &["generate-lockfile", "--offline"])?;
+    println!("Created {name}. Run: cd {name} && forma dev");
+    Ok(())
+}
+
+fn run(args: &[String]) -> Result<()> {
+    match args {
+        [] => println!("{HELP}"),
+        [command] if command == "--help" || command == "-h" => println!("{HELP}"),
+        [command, name] if command == "new" => {
+            scaffold(name, Path::new(env!("CARGO_MANIFEST_DIR")))?;
+        }
+        [command, name, flag, sdk] if command == "new" && flag == "--sdk-path" => {
+            scaffold(name, &PathBuf::from(sdk))?;
+        }
+        [command] if matches!(command.as_str(), "dev" | "inspect" | "test") => {
+            let project = env::current_dir()?;
+            if !project.join("Cargo.toml").is_file() || !project.join("Cargo.lock").is_file() {
+                return Err("run this command from a generated Forma project".into());
+            }
+            println!("Forma synthetic source preview — no real authentication or token issuance");
+            match command.as_str() {
+                "dev" => cargo(&project, &["run", "--offline", "--locked"])?,
+                "test" => cargo(&project, &["test", "--offline", "--locked"])?,
+                _ => cargo(
+                    &project,
+                    &["run", "--offline", "--locked", "--", "--inspect"],
+                )?,
+            }
+        }
+        _ => return Err(format!("invalid arguments\n{HELP}").into()),
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run(&env::args().skip(1).collect::<Vec<_>>()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("forma: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_name;
+
+    #[test]
+    fn project_names_reject_paths_and_reserved_names() {
+        for name in ["", "../oops", "a/b", "A", "1a", "forma", "test", "--flag"] {
+            assert!(!valid_name(name));
+        }
+        assert!(valid_name("my-identity-app"));
+    }
+}
