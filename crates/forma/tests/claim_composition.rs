@@ -49,7 +49,10 @@ impl SyntheticClaimEnrichment for Enricher<'_> {
 
 fn immediate<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
-    match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+    match future
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
         Poll::Ready(value) => value,
         Poll::Pending => panic!("test fixture unexpectedly suspended"),
     }
@@ -83,17 +86,19 @@ fn component<'a>(
 fn composes_in_order_and_keeps_targets_independent() {
     let (app, id, redirect) = application();
     let log = Mutex::new(Vec::new());
-    let pipeline = SyntheticClaimPipeline::new(component(
-        &log,
-        "roles",
-        ClaimTarget::AccessToken,
-        "roles",
-    ))
-    .then(component(&log, "membership", ClaimTarget::AccessToken, "tier"))
-    .then(component(&log, "display", ClaimTarget::IdToken, "roles"));
+    let pipeline =
+        SyntheticClaimPipeline::new(component(&log, "roles", ClaimTarget::AccessToken, "roles"))
+            .then(component(
+                &log,
+                "membership",
+                ClaimTarget::AccessToken,
+                "tier",
+            ))
+            .then(component(&log, "display", ClaimTarget::IdToken, "roles"));
 
-    let result = immediate(app.authenticate_and_enrich_synthetic(&id, redirect.as_str(), &pipeline))
-        .unwrap();
+    let result =
+        immediate(app.authenticate_and_enrich_synthetic(&id, redirect.as_str(), &pipeline))
+            .unwrap();
     assert_eq!(*log.lock().unwrap(), ["roles", "membership", "display"]);
     assert_eq!(
         result.claims().get(ClaimTarget::AccessToken, "roles"),
@@ -113,14 +118,10 @@ fn composes_in_order_and_keeps_targets_independent() {
 fn duplicate_names_fail_closed_and_stop_later_components() {
     let (app, id, redirect) = application();
     let log = Mutex::new(Vec::new());
-    let pipeline = SyntheticClaimPipeline::new(component(
-        &log,
-        "first",
-        ClaimTarget::AccessToken,
-        "roles",
-    ))
-    .then(component(&log, "second", ClaimTarget::AccessToken, "roles"))
-    .then(component(&log, "never", ClaimTarget::IdToken, "tier"));
+    let pipeline =
+        SyntheticClaimPipeline::new(component(&log, "first", ClaimTarget::AccessToken, "roles"))
+            .then(component(&log, "second", ClaimTarget::AccessToken, "roles"))
+            .then(component(&log, "never", ClaimTarget::IdToken, "tier"));
     assert!(matches!(
         immediate(app.authenticate_and_enrich_synthetic(&id, redirect.as_str(), &pipeline)),
         Err(LocalError::DuplicateClaim)
@@ -134,8 +135,12 @@ fn required_failure_and_protected_claims_stop_composition() {
     let log = Mutex::new(Vec::new());
     let mut failing = component(&log, "fail", ClaimTarget::IdToken, "tier");
     failing.fail = true;
-    let pipeline = SyntheticClaimPipeline::new(failing)
-        .then(component(&log, "never", ClaimTarget::IdToken, "roles"));
+    let pipeline = SyntheticClaimPipeline::new(failing).then(component(
+        &log,
+        "never",
+        ClaimTarget::IdToken,
+        "roles",
+    ));
     assert!(matches!(
         immediate(app.authenticate_and_enrich_synthetic(&id, redirect.as_str(), &pipeline)),
         Err(LocalError::EnrichmentDenied)
@@ -143,13 +148,9 @@ fn required_failure_and_protected_claims_stop_composition() {
     assert_eq!(*log.lock().unwrap(), ["fail"]);
 
     log.lock().unwrap().clear();
-    let pipeline = SyntheticClaimPipeline::new(component(
-        &log,
-        "protected",
-        ClaimTarget::IdToken,
-        "iss",
-    ))
-    .then(component(&log, "never", ClaimTarget::IdToken, "roles"));
+    let pipeline =
+        SyntheticClaimPipeline::new(component(&log, "protected", ClaimTarget::IdToken, "iss"))
+            .then(component(&log, "never", ClaimTarget::IdToken, "roles"));
     assert!(matches!(
         immediate(app.authenticate_and_enrich_synthetic(&id, redirect.as_str(), &pipeline)),
         Err(LocalError::ProtectedClaim)
@@ -164,7 +165,11 @@ fn rejected_registration_never_invokes_an_enricher() {
     let pipeline =
         SyntheticClaimPipeline::new(component(&log, "never", ClaimTarget::IdToken, "roles"));
     assert!(matches!(
-        immediate(app.authenticate_and_enrich_synthetic(&id, "http://127.0.0.1:8081/callback", &pipeline)),
+        immediate(app.authenticate_and_enrich_synthetic(
+            &id,
+            "http://127.0.0.1:8081/callback",
+            &pipeline
+        )),
         Err(LocalError::RedirectMismatch)
     ));
     assert!(log.lock().unwrap().is_empty());
