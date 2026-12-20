@@ -15,6 +15,7 @@
 <script src="/parallax.js" defer></script>
 <link rel="stylesheet" href="/journey-playground.css">
 <script type="module" src="/journey-playground.mjs"></script>
+<script type="module" src="/quick-tabs.mjs"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -166,19 +167,5 @@ cargo run --locked -p forma --example local_application</code></pre></div>
 </section>
 </main>
 <footer class="wrap footer"><a class="logo" href="/" aria-label="Forma home"><img src="/assets/forma-lockup.svg" width="115" height="35" alt="forma"></a><p>An open-source identity framework.</p><a href="https://github.com/kevintatou/forma">Source &amp; development <span aria-hidden="true">↗</span></a></footer>
-<script>
-// The e-ID playground lives inside the "3. Sign in" quickstart tab. A
-// direct link to #playground (including the browser CI check) must see
-// it immediately, without an extra click selecting the tab first.
-(() => {
-  const run = document.getElementById('quick-run');
-  if (!run) return;
-  const selectIfPlayground = () => {
-    if (location.hash === '#playground') run.checked = true;
-  };
-  selectIfPlayground();
-  window.addEventListener('hashchange', selectIfPlayground);
-})();
-</script>
 </body>
 </html>
