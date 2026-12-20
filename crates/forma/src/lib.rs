@@ -10,7 +10,7 @@ mod local;
 
 pub use claims::{
     ClaimTarget, ClaimValue, SyntheticClaimEnrichment, SyntheticClaimPipeline, SyntheticClaims,
-    SyntheticEnrichedIdentity,
+    SyntheticEnrichedIdentity, SyntheticGrantContext, SyntheticGrantEnrichment,
 };
 pub use flow::{SyntheticCheck, SyntheticFlow};
 pub use journey::{
