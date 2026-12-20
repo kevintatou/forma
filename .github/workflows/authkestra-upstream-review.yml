@@ -1,0 +1,154 @@
+name: Authkestra upstream contribution review
+on:
+  pull_request:
+    paths:
+      - 'experiments/dependencies/authkestra/upstream/*.patch'
+      - '.github/workflows/authkestra-upstream-review.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: authkestra-upstream-review-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  upstream-checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: [testdeps, rsa, presign]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+      # Bound disk usage; coverage mapping is emitted independently of DWARF.
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+    defaults:
+      run:
+        working-directory: upstream-src
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: forma
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Authkestra/authkestra
+          ref: 1d5d1c71a720de8001884666f5522ef39d035945
+          persist-credentials: false
+          path: upstream-src
+      - name: Record upstream source and check tools
+        run: |
+          mkdir -p review-evidence
+          git rev-parse HEAD
+          rustup component add rustfmt clippy llvm-tools-preview
+          rustc -Vv
+          cargo -V
+          docker info --format '{{.ServerVersion}}'
+          df -h .
+          # Hosted Linux runners ship SDKs not used by this Rust workspace.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h .
+      - name: Apply independent review patch
+        id: prepare
+        env:
+          CANDIDATE: ${{ matrix.candidate }}
+        run: |
+          # The raw release control already failed RUSTSEC-2026-0440.
+          # Apply the independently reviewable test-only remediation to each lane.
+          git apply --check ../forma/experiments/dependencies/authkestra/upstream/03-testcontainers-maintained-tar.patch
+          git apply ../forma/experiments/dependencies/authkestra/upstream/03-testcontainers-maintained-tar.patch
+          case "$CANDIDATE" in
+            testdeps) ;;
+            rsa) patch=01-rsa-runtime-upgrade.patch ;;
+            presign) patch=02-authorization-code-presign.patch ;;
+          esac
+          if [ "$CANDIDATE" != testdeps ]; then
+            git apply --check "../forma/experiments/dependencies/authkestra/upstream/$patch"
+            git apply "../forma/experiments/dependencies/authkestra/upstream/$patch"
+            if [ "$CANDIDATE" = presign ]; then
+              git add -N crates/authkestra-op/tests/pre_sign_claims.rs
+            fi
+            cargo fmt --all
+          fi
+      - name: Required format check
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: cargo fmt --all -- --check 2>&1 | tee review-evidence/fmt.log
+      - name: Required Clippy
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: cargo clippy --workspace --all-features -- -D warnings 2>&1 | tee review-evidence/clippy.log
+      - name: Retain lint diagnostics immediately
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: upstream-lint-${{ matrix.candidate }}
+          path: upstream-src/review-evidence/*.log
+          retention-days: 14
+      - name: Reclaim Clippy build space
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: |
+          cargo clean
+          df -h .
+      - name: Required full workspace tests
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: cargo test --workspace --all-features 2>&1 | tee review-evidence/tests.log
+      - name: Retain test diagnostics immediately
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: upstream-tests-${{ matrix.candidate }}
+          path: upstream-src/review-evidence/tests.log
+          retention-days: 14
+      - name: Reclaim test build space
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: |
+          cargo clean
+          df -h .
+      - name: Required coverage
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: |
+          {
+            cargo install cargo-llvm-cov --version 0.9.4 --locked
+            cargo llvm-cov --version
+            # The upstream smoke test calls cargo run with a 180s startup timeout.
+            # Prebuild those same examples under the same coverage environment
+            # used by the full test suite; don't alter the smoke test or timeout.
+            coverage_env="$(cargo llvm-cov show-env --sh)"
+            source <(printf '%s\n' "$coverage_env")
+            cargo llvm-cov clean --workspace
+            cargo build -p authkestra --all-features \
+              --example axum_oauth2_github --example actix_oauth2_github \
+              --example axum_oidc_google --example actix_oidc_google \
+              --example axum_oauth_stateless --example actix_oauth_stateless
+            cargo test --workspace --all-features --tests
+            cargo llvm-cov report --lcov --output-path lcov.info --fail-under-lines 84
+          } 2>&1 | tee review-evidence/coverage.log
+      - name: Reclaim coverage build space
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: |
+          cargo clean
+          df -h .
+      - name: Required upstream dependency policy
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: |
+          { cargo install cargo-deny --version 0.20.2 --locked && cargo deny check; } 2>&1 | tee review-evidence/deny.log
+      - name: Record exact resulting patch and lock
+        if: steps.prepare.outcome == 'success' && !cancelled()
+        run: |
+          mkdir -p review-evidence
+          git diff --binary > review-evidence/change.patch
+          git status --short > review-evidence/status.txt
+          cp Cargo.lock review-evidence/Cargo.lock
+      - name: Retain results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: upstream-review-${{ matrix.candidate }}
+          path: |
+            upstream-src/review-evidence/
+            upstream-src/lcov.info
+          retention-days: 14
+          if-no-files-found: warn

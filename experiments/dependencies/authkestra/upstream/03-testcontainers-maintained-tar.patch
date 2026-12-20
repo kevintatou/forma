@@ -1,0 +1,57 @@
+diff --git a/crates/authkestra-engine/Cargo.toml b/crates/authkestra-engine/Cargo.toml
+index d09aca4..ad7c044 100644
+--- a/crates/authkestra-engine/Cargo.toml
++++ b/crates/authkestra-engine/Cargo.toml
+@@ -134,8 +134,8 @@ reqwest = { version = "0.13", default-features = false, features = ["json"] }
+ tower-http = { version = "0.6", features = ["fs"] }
+ actix-files = "0.7"
+ 
+-testcontainers = "0.27.3"
+-testcontainers-modules = { version = "0.15.0", features = ["redis"] }
++testcontainers = "0.29.2"
++testcontainers-modules = { version = "0.16.0", features = ["redis"] }
+ wiremock = "0.6.5"
+ 
+ # Test-only: captures emitted `tracing` output so the instrumentation on
+diff --git a/crates/authkestra-op/Cargo.toml b/crates/authkestra-op/Cargo.toml
+index 60c15b0..80d4540 100644
+--- a/crates/authkestra-op/Cargo.toml
++++ b/crates/authkestra-op/Cargo.toml
+@@ -68,8 +68,8 @@ argon2 = { version = "0.6.0", features = ["password-hash"] }
+ # Used by redis_store.rs's real-Redis replay-protection integration test.
+ # Postgres/MySQL/SQLite went to authkestra-store-sqlx with SqlxOpStore
+ # itself (authkestra#289).
+-testcontainers = "0.27.3"
+-testcontainers-modules = { version = "0.15.0", features = ["redis"] }
++testcontainers = "0.29.2"
++testcontainers-modules = { version = "0.16.0", features = ["redis"] }
+ # Test-only: generating real EC P-256 keypairs and signing enrolment
+ # challenges with them, to exercise the attestation ceremony end-to-end
+ # rather than mocking the crypto away. Already present in the dependency
+diff --git a/crates/authkestra-store-sqlx/Cargo.toml b/crates/authkestra-store-sqlx/Cargo.toml
+index 15da287..8449aa0 100644
+--- a/crates/authkestra-store-sqlx/Cargo.toml
++++ b/crates/authkestra-store-sqlx/Cargo.toml
+@@ -43,5 +43,5 @@ tokio = { version = "1.0", features = ["full"] }
+ # — the collision that motivated moving `SqlxOpStore` off `sqlx::migrate!`
+ # entirely in favor of introspection-guarded ALTERs.
+ sqlx = { version = "0.8", features = ["migrate"] }
+-testcontainers = "0.27.3"
+-testcontainers-modules = { version = "0.15.0", features = ["postgres", "mysql"] }
++testcontainers = "0.29.2"
++testcontainers-modules = { version = "0.16.0", features = ["postgres", "mysql"] }
+diff --git a/crates/authkestra-store-testsuite/Cargo.toml b/crates/authkestra-store-testsuite/Cargo.toml
+index 671f0b0..1c6f0b5 100644
+--- a/crates/authkestra-store-testsuite/Cargo.toml
++++ b/crates/authkestra-store-testsuite/Cargo.toml
+@@ -50,8 +50,8 @@ authkestra-engine = { workspace = true, default-features = true, features = [
+     "totp",
+ ] }
+ authkestra-op = { workspace = true, default-features = true, features = ["redis"] }
+-testcontainers = "0.27.3"
+-testcontainers-modules = { version = "0.15.0", features = ["redis", "postgres", "mysql"] }
++testcontainers = "0.29.2"
++testcontainers-modules = { version = "0.16.0", features = ["redis", "postgres", "mysql"] }
+ # Deliberately path-only, no version (not `workspace = true`, which would
+ # inherit one): a dev-dependency *with* a version isn't stripped from the
+ # published manifest, so `cargo package` needs it already on crates.io.

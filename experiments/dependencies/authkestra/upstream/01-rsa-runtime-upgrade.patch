@@ -1,0 +1,35 @@
+diff --git a/crates/authkestra-engine/Cargo.toml b/crates/authkestra-engine/Cargo.toml
+--- a/crates/authkestra-engine/Cargo.toml
++++ b/crates/authkestra-engine/Cargo.toml
+@@ -50,7 +50,7 @@
+ jsonwebtoken = { version = "12", features = ["rust_crypto"] }
+ tokio = { version = "1.0", features = ["full"] }
+ aes-gcm = "0.10.3"
+-rsa = "0.9.6"
++rsa = { version = "0.10", features = ["encoding"] }
+ # Only used to derive the public key (for JWKS publishing) from an Ed25519
+ # PKCS#8 private key PEM — jsonwebtoken's own EncodingKey/DecodingKey types
+ # don't expose the raw key material needed for that. Already resolved in the
+diff --git a/crates/authkestra-engine/src/token/mod.rs b/crates/authkestra-engine/src/token/mod.rs
+--- a/crates/authkestra-engine/src/token/mod.rs
++++ b/crates/authkestra-engine/src/token/mod.rs
+@@ -363,15 +363,15 @@
+ 
+         use rsa::pkcs1::DecodeRsaPrivateKey;
+         use rsa::pkcs8::DecodePrivateKey;
+-        let rsa_key = rsa::RsaPrivateKey::from_pkcs8_pem(pem_str)
+-            .or_else(|_| rsa::RsaPrivateKey::from_pkcs1_pem(pem_str))
++        let rsa_key = rsa::PrivateKey::from_pkcs8_pem(pem_str)
++            .or_else(|_| rsa::PrivateKey::from_pkcs1_pem(pem_str))
+             .map_err(|e| AuthError::Token(format!("Failed to parse RSA key: {}", e)))?;
+ 
+         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+         use rsa::traits::PublicKeyParts;
+ 
+-        let n = URL_SAFE_NO_PAD.encode(rsa_key.n().to_bytes_be());
+-        let e = URL_SAFE_NO_PAD.encode(rsa_key.e().to_bytes_be());
++        let n = URL_SAFE_NO_PAD.encode(rsa_key.n_bytes());
++        let e = URL_SAFE_NO_PAD.encode(rsa_key.e_bytes());
+ 
+         let kid_val = kid.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+ 
