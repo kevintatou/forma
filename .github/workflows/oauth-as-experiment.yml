@@ -1,0 +1,31 @@
+name: OAuth-as baseline experiment
+on:
+  pull_request:
+    paths:
+      - 'experiments/dependencies/oauth-as/**'
+      - '.github/workflows/oauth-as-experiment.yml'
+permissions:
+  contents: read
+jobs:
+  oauth-tests:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: experiments/dependencies/oauth-as
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: rustc -Vv && cargo -V
+      - run: |
+          cargo tree --locked -e features > dependency-tree.txt
+          cargo test --locked
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: oauth-as-baseline-evidence
+          path: |
+            experiments/dependencies/oauth-as/Cargo.lock
+            experiments/dependencies/oauth-as/dependency-tree.txt
+          retention-days: 14
