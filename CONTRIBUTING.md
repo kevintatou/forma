@@ -14,6 +14,7 @@ cargo test --workspace --all-features --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps --locked
 cargo install cargo-deny --version 0.20.2 --locked
 cargo deny --locked check
+npx --yes @fission-ai/openspec@2.4.1 validate --all --strict
 ```
 
 Use standard Rust naming, ownership and borrowing; prefer Result and Option to panics or sentinels. Prefer small concrete types and traits at actual boundaries; avoid Java-style inheritance abstractions, unnecessary allocations, and custom cryptography. Document public APIs with runnable examples, errors, and security assumptions. Add focused unit tests, integration tests under each crate's tests directory, and doctests as APIs arrive. Unsafe code is forbidden at the workspace lint level.

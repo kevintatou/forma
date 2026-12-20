@@ -51,3 +51,12 @@ jobs:
           persist-credentials: false
       - run: cargo install cargo-deny --version 0.20.2 --locked
       - run: cargo deny --locked check
+  openspec:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate approved OpenSpec changes
+        run: npx --yes @fission-ai/openspec@2.4.1 validate --all --strict
