@@ -9,7 +9,7 @@ license = "Apache-2.0"
 
 [dependencies]
 forma = { version = "=0.1.0", path = "../../../crates/forma" }
-rusqlite = { version = "=0.43.0", default-features = false }
+rusqlite = { version = "=0.44.0", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"
