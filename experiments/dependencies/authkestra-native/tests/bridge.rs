@@ -371,3 +371,5 @@ mod browser {
         assert!(verified, "browser verification failed: {reason}");
     }
 }
+
+mod resumable;
