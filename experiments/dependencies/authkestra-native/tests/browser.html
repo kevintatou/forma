@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Forma local sign-in</title><style>body{max-width:34rem;margin:10vh auto;padding:24px;font:18px/1.6 system-ui,sans-serif;color:#191720;background:#faf9f6}h1{font-size:42px;letter-spacing:-.05em;line-height:1.1}button{background:#191720;color:#fff;border:0;border-radius:32px;padding:14px 24px;font:inherit;cursor:pointer}small{color:#655f70}a{color:inherit}</style>
+<body data-result="pending">
+<small>Forma · Local-only development preview</small><h1>Sign in with Forma.</h1><p id="status">This journey uses a synthetic identity. No credentials required.</p><button id="start" type="button" hidden>Start sign-in</button><p><a href="/">Start over</a></p>
+<script>
+(async () => {
+    const assert = (ok, msg) => { if (!ok) throw Error(msg); };
+    const encode = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const random = () => encode(crypto.getRandomValues(new Uint8Array(32)));
+    const b64 = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(s.length/4)*4,'=')), c => c.charCodeAt(0));
+    const obj = s => JSON.parse(new TextDecoder().decode(b64(s)));
+    const client = 'native-demo';
+    const redirect = location.origin + '/callback';
+    const m = await fetch('/.well-known/openid-configuration').then(r => r.json());
+    assert(m.issuer === location.origin && m.code_challenge_methods_supported.includes('S256'), 'metadata');
+    for (const endpoint of [m.authorization_endpoint, m.token_endpoint, m.jwks_uri]) {
+        assert(new URL(endpoint).origin === location.origin, 'unexpected endpoint origin');
+    }
+    if (location.pathname === '/') {
+        const start = document.getElementById('start');
+        start.hidden = false;
+        if (new URLSearchParams(location.search).get('auto') !== '1') {
+            await new Promise(resolve => start.addEventListener('click', resolve, {once:true}));
+        }
+        start.disabled = true;
+        document.getElementById('status').textContent = 'Running synthetic sign-in…';
+        const verifier = random(), state = random(), nonce = random();
+        sessionStorage.setItem('test-request', JSON.stringify({verifier, state, nonce}));
+        const challenge = encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+        const url = new URL(m.authorization_endpoint);
+        url.search = new URLSearchParams({client_id:client,redirect_uri:redirect,response_type:'code',
+            scope:'openid profile',state,nonce,code_challenge:challenge,code_challenge_method:'S256'});
+        location.replace(url);
+        return;
+    }
+    const saved = JSON.parse(sessionStorage.getItem('test-request'));
+    sessionStorage.removeItem('test-request');
+    const q = new URLSearchParams(location.search);
+    history.replaceState(null, '', '/callback');
+    assert(saved && q.get('state') === saved.state && q.has('code') && !q.has('error'), 'state');
+    const params = new URLSearchParams({grant_type:'authorization_code',client_id:client,
+        redirect_uri:redirect,code:q.get('code'),code_verifier:saved.verifier});
+    const res = await fetch(m.token_endpoint, {method:'POST',body:params});
+    assert(res.ok && res.headers.get('cache-control') === 'no-store', 'exchange');
+    const t = await res.json();
+    assert(typeof t.access_token === 'string', 'access token missing');
+    const pieces = t.id_token.split('.');
+    assert(pieces.length === 3, 'JWT shape');
+    const [h,p,s] = pieces;
+    const head = obj(h), claims = obj(p);
+    assert(head.alg === 'RS256', 'algorithm');
+    const jwks = await fetch(m.jwks_uri).then(r => r.json());
+    const jwk = jwks.keys.find(k => k.kid === head.kid && k.kty === 'RSA');
+    assert(jwk, 'key selection');
+    const key = await crypto.subtle.importKey('jwk',jwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+    assert(await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,b64(s),new TextEncoder().encode(h+'.'+p)), 'signature');
+    const now = Math.floor(Date.now()/1000);
+    assert(claims.iss === m.issuer && (claims.aud === client || (Array.isArray(claims.aud) && claims.aud.length === 1 && claims.aud[0] === client))
+        && claims.sub === 'native-synthetic-user' && claims.nonce === saved.nonce
+        && Number.isInteger(claims.exp) && claims.exp > now && Number.isInteger(claims.iat), 'claims');
+    const replay = await fetch(m.token_endpoint, {method:'POST',body:params});
+    assert(replay.status === 400 && (await replay.json()).error === 'invalid_grant', 'replay');
+    document.getElementById('status').textContent = 'Synthetic identity verified using browser Web Crypto.';
+    document.body.dataset.result = 'verified';
+})().catch(err => {
+    document.getElementById('status').textContent = 'Synthetic sign-in failed.';
+    document.body.dataset.result = 'failed';
+    document.body.dataset.reason = err.message;
+});
+</script></body></html>

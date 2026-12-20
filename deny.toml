@@ -75,3 +75,7 @@ wildcards = "deny"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Kevin's own reviewed Authkestra fork, used by experiments/dependencies/*
+# to pin against a specific fixed commit rather than a crates.io release.
+# See #52 (closed) and #56.
+allow-git = ["https://github.com/kevintatou/authkestra"]
