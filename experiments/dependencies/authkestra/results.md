@@ -37,6 +37,14 @@ The documented grant override allows delegation to existing code consumption and
 
 Recommendation: Authkestra remains the leading provisional candidate for the synthetic OIDC walking skeleton, not a settled production selection. Resolve clean claims extension, dependency policy check, host responsibilities and scoped production conformance before the final ADR. No requirement verification credit.
 
+## Phase 6: real fix lands, probes retired (2026-12-20)
+
+The two local patch probes this directory used to evaluate (`upstream/01-rsa-runtime-upgrade.patch`, `upstream/02-authorization-code-presign.patch`, both applied only in a throwaway temp copy by `rsa_upgrade_probe.py`/`presign_probe.py`, never as a real dependency) are superseded: Kevin's reviewed fork `kevintatou/authkestra` now has both fixes applied for real, reviewed, built and tested on the fork itself (see #52, closed, and #56 for the fork's own remaining pre-existing/unrelated advisory gaps). This directory's `Cargo.toml` now pins `authkestra-op`/`authkestra-engine` to that fork at a fixed commit rather than the plain `0.16.0` registry release.
+
+Both probe scripts and their CI jobs (`rsa-upgrade-probe`, the `presign_probe.py` step of `handler-tests`) are removed as dead weight now that what they were proving (a patch would fix the advisory / the pre-sign hook design works) is a real, applied, tested fix rather than a hypothesis. `upstream/` is left untouched as the historical record and a real, still-unsubmitted upstream contribution proposal — this repository does not open PRs against the real `Authkestra/authkestra` upstream; if these are to be contributed back, that is Kevin's call to make himself.
+
+This does not change the provisional/non-selected status above, and still carries no production requirement verification credit.
+
 ## Phase 4: pre-sign claims hook (2026-12-16)
 
 [CI evidence](https://github.com/kevintatou/forma/actions/runs/49671142409/job/152995283488), head bd9ca2bbbe7268714d3c856e22b31302dbb59bed: unmodified baseline 11/11; isolated source patch 13/13. `presign_probe.py` copies the exact published 0.15.3 crate into a temporary directory, validates patch anchors, preserves the registry lock identities/checksums and runs offline locked. The default grant calls an async hook after authorization-code validation, PKCE, client and scope checks; merges both token-kind maps before signing either token; does not remint or duplicate protocol validation. Tests independently verify signed access and ID claims, isolation, hook not called for invalid verifier/replay, and no response tokens on provider failure or protected-name collision. No refresh/device/exchange support is claimed, nor a production-ready public SDK, timeout policy or comprehensive claim namespace policy. Prefer an upstream supported extension point; temporary patch only.

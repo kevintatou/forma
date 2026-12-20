@@ -8,8 +8,19 @@ license = "Apache-2.0"
 [workspace]
 
 [dev-dependencies]
-authkestra-op = "=0.16.0"
-authkestra-engine = { version = "=0.16.0", features = ["memory"] }
+# Pinned to a commit (not a branch) on Kevin's reviewed fork for
+# reproducibility. This commit carries the reviewed fixes for
+# RUSTSEC-2026-0543 (chrono unmaintained, first-party usage migrated to
+# `time`) and RUSTSEC-2023-0071 (RSA Marvin Attack, runtime dependency
+# upgraded to 0.10 in authkestra-engine), plus the pre-sign claims hook
+# described in upstream/02-authorization-code-presign.patch and
+# results.md's Phase 4/5 -- superseding those draft patches as a dependency
+# (they remain as historical record and a real, still-unsubmitted upstream
+# contribution proposal; this repo does not open PRs against upstream
+# Authkestra). See #52 (closed) and #56 for the remaining
+# pre-existing/unrelated advisory gaps on this fork.
+authkestra-op = { version = "=0.16.1", git = "https://github.com/kevintatou/authkestra", rev = "7c4f1ba1606d5151101e86f3e72aa5255ccc6d03" }
+authkestra-engine = { version = "=0.16.1", git = "https://github.com/kevintatou/authkestra", rev = "7c4f1ba1606d5151101e86f3e72aa5255ccc6d03", features = ["memory"] }
 jsonwebtoken = { version = "=12.0.0", features = ["rust_crypto"] }
 serde_json = "=1.0.157"
 tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "time"] }

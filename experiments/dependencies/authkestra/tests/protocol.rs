@@ -211,7 +211,7 @@ async fn oidc_code_pkce_and_external_verifier() {
     let code = f.code().await;
     let result = f.exchange(&code, CLIENT, REDIRECT, Some(VERIFIER)).await;
     assert!(result.is_ok(), "valid exchange");
-    let response = result.ok().expect("token response");
+    let response = result.expect("token response");
     assert!(!response.access_token.is_empty());
     let id = response.id_token.expect("OIDC ID token");
     let header = decode_header(&id).expect("signed JWT header");
@@ -338,7 +338,7 @@ async fn default_grant_attribute_visibility_is_not_a_claims_contract() {
     let url = Url::parse(&location).expect("redirect");
     let code = url.query_pairs().find(|(k, _)| k == "code").expect("code").1;
     let response = f.exchange(&code, CLIENT, REDIRECT, Some(VERIFIER)).await
-        .ok().expect("valid exchange");
+        .expect("valid exchange");
     for token in [&response.access_token, response.id_token.as_ref().expect("ID token")] {
         let claims = verify_claims(&f.tokens, token);
         assert!(claims.get("membership").is_none(), "upstream does not promote arbitrary attributes");
@@ -436,7 +436,7 @@ async fn delegated_grant_can_remint_custom_top_level_claims_without_reimplementi
     let mut f = Fixture::new().await;
     let code = f.code().await;
     let original = f.exchange(&code, CLIENT, REDIRECT, Some(VERIFIER)).await
-        .ok().expect("valid exchange");
+        .expect("valid exchange");
     assert!(original.refresh_token.is_none(), "probe only supports no-refresh grants");
     let membership = Membership("gold".into());
     let access = decorate_valid_access_token(&f.tokens, &original.access_token, &membership, "membership")
