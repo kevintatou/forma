@@ -82,7 +82,7 @@ jobs:
         run: cargo clippy --workspace --all-features -- -D warnings 2>&1 | tee review-evidence/clippy.log
       - name: Retain lint diagnostics immediately
         if: steps.prepare.outcome == 'success' && !cancelled()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: upstream-lint-${{ matrix.candidate }}
           path: upstream-src/review-evidence/*.log
@@ -97,7 +97,7 @@ jobs:
         run: cargo test --workspace --all-features 2>&1 | tee review-evidence/tests.log
       - name: Retain test diagnostics immediately
         if: steps.prepare.outcome == 'success' && !cancelled()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: upstream-tests-${{ matrix.candidate }}
           path: upstream-src/review-evidence/tests.log
@@ -144,7 +144,7 @@ jobs:
           cp Cargo.lock review-evidence/Cargo.lock
       - name: Retain results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: upstream-review-${{ matrix.candidate }}
           path: |
