@@ -19,7 +19,12 @@
     if (location.pathname === '/') {
         const start = document.getElementById('start');
         start.hidden = false;
-        if (new URLSearchParams(location.search).get('auto') !== '1') {
+        const automatic = new URLSearchParams(location.search).get('auto') === '1';
+        if (automatic) sessionStorage.setItem('auto-journey', '1');
+        else sessionStorage.removeItem('auto-journey');
+        sessionStorage.removeItem('previous-csrf');
+        sessionStorage.removeItem('journey-stage');
+        if (!automatic) {
             await new Promise(resolve => start.addEventListener('click', resolve, {once:true}));
         }
         start.disabled = true;
@@ -33,6 +38,16 @@
         location.replace(url);
         return;
     }
+    const automatic = sessionStorage.getItem('auto-journey') === '1';
+    if (automatic) {
+        assert(sessionStorage.getItem('journey-stage') === 'pending', 'resumable journey was skipped');
+        const old = sessionStorage.getItem('previous-csrf');
+        const continuationReplay = await fetch('/continue', {method:'POST',body:new URLSearchParams({csrf:old,action:'poll'})});
+        assert(continuationReplay.status === 403, 'completed journey replay');
+    }
+    sessionStorage.removeItem('auto-journey');
+    sessionStorage.removeItem('previous-csrf');
+    sessionStorage.removeItem('journey-stage');
     const saved = JSON.parse(sessionStorage.getItem('test-request'));
     sessionStorage.removeItem('test-request');
     const q = new URLSearchParams(location.search);
@@ -56,11 +71,12 @@
     assert(await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,b64(s),new TextEncoder().encode(h+'.'+p)), 'signature');
     const now = Math.floor(Date.now()/1000);
     assert(claims.iss === m.issuer && (claims.aud === client || (Array.isArray(claims.aud) && claims.aud.length === 1 && claims.aud[0] === client))
-        && claims.sub === 'native-synthetic-user' && claims.nonce === saved.nonce
+        && claims.sub === 'mock-external-user' && claims.nonce === saved.nonce
         && Number.isInteger(claims.exp) && claims.exp > now && Number.isInteger(claims.iat), 'claims');
     const replay = await fetch(m.token_endpoint, {method:'POST',body:params});
     assert(replay.status === 400 && (await replay.json()).error === 'invalid_grant', 'replay');
-    document.getElementById('status').textContent = 'Synthetic identity verified using browser Web Crypto.';
+    document.getElementById('status').textContent = 'Resumed synthetic identity verified using browser Web Crypto.';
+    document.body.dataset.journey = 'resumed';
     document.body.dataset.result = 'verified';
 })().catch(err => {
     document.getElementById('status').textContent = 'Synthetic sign-in failed.';

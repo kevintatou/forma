@@ -162,7 +162,7 @@ mod browser {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let issuer = format!("http://{address}");
-        let router = router(app_on(false, address), &issuer).await;
+        let router = router(app_on(false, address), &issuer, true).await;
         let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let chrome = ["google-chrome", "google-chrome-stable", "chromium"]
             .into_iter()
@@ -198,7 +198,8 @@ mod browser {
             .output()
             .expect("execute browser");
         let dom = String::from_utf8_lossy(&output.stdout);
-        let verified = dom.contains("data-result=\"verified\"");
+        let verified =
+            dom.contains("data-result=\"verified\"") && dom.contains("data-journey=\"resumed\"");
         let reason = dom
             .split("data-reason=\"")
             .nth(1)
