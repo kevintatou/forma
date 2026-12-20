@@ -1,0 +1,69 @@
+name: Dependency radar
+# Scheduled dependency/advisory sweep for issue #28 ("Forma Radar: continuous
+# dependency and IAM ecosystem monitoring"), extending ADR 0002 (dependency
+# policy) and ADR 0004 (quality gates) operationally. This runs the same
+# cargo-deny policy (deny.toml) that PR/push CI already enforces -- no
+# separate, weaker policy -- against every standalone Cargo workspace in the
+# repo, on a daily schedule independent of PR activity, so advisories and
+# yanked/license regressions that land between PRs (e.g. a new RustSec
+# advisory against an already-resolved dependency) are still caught.
+#
+# A scheduled run failing here is the "visible failure notification": GitHub
+# already surfaces failed scheduled workflow runs in the Actions tab and
+# notifies watchers by email, so no custom monitoring/alerting is added.
+# See docs/engineering/forma-radar.md for the triage runbook.
+on:
+  schedule:
+    # 05:00 UTC daily, ahead of the dependabot.yml 06:00 UTC schedule so a
+    # fresh advisory check runs before (not based on) the day's dependency
+    # update PRs.
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dependency-radar-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  deny-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace:
+          - "."
+          - "experiments/dependencies/authkestra"
+          - "experiments/dependencies/authkestra-native"
+          - "experiments/dependencies/oauth-as"
+          - "experiments/observability/native-journey"
+          - "experiments/storage/sqlite-checkpoints"
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ matrix.workspace }}
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-deny --version 0.20.2 --locked
+      - name: Check resolved dependencies against Forma's dependency policy
+        run: |
+          if [ "${{ matrix.workspace }}" != "." ]; then
+            cp "${GITHUB_WORKSPACE}/deny.toml" deny.toml
+          fi
+          cargo deny --locked check
+      - name: Record resolved dependency graph for triage
+        if: failure()
+        run: |
+          mkdir -p "${GITHUB_WORKSPACE}/radar-evidence"
+          cargo tree --locked > "${GITHUB_WORKSPACE}/radar-evidence/$(echo '${{ matrix.workspace }}' | tr '/.' '__')-tree.txt" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: dependency-radar-evidence-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/radar-evidence/
+          retention-days: 14
+          if-no-files-found: ignore

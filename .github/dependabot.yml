@@ -1,0 +1,177 @@
+---
+# Forma Radar: continuous dependency update coverage. See issue #28
+# ("Forma Radar: continuous dependency and IAM ecosystem monitoring") and
+# ADR 0002 (dependency policy) / ADR 0004 (quality gates), which this file
+# extends operationally.
+#
+# Native Dependabot was selected over Renovate: the repo's ecosystems
+# (Cargo workspaces, GitHub Actions) are both natively supported, there is
+# no frontend package manifest yet (public/ is static HTML/CSS/JS with no
+# package.json), and Dependabot requires no additional app installation or
+# third-party trust beyond GitHub itself. Revisit Renovate only if a future
+# ecosystem (e.g. a real frontend toolchain) needs coverage Dependabot can't
+# provide.
+#
+# Workspace inventory (each is a standalone Cargo workspace with its own
+# committed Cargo.lock, not a member of the root workspace -- confirmed by
+# each declaring its own empty `[workspace]` table):
+#   - / (root crates/forma workspace)
+#   - experiments/dependencies/authkestra
+#   - experiments/dependencies/authkestra-native
+#   - experiments/dependencies/oauth-as
+#   - experiments/observability/native-journey
+#   - experiments/storage/sqlite-checkpoints
+#   - .github/workflows (github-actions ecosystem)
+#
+# No auto-merge is configured anywhere, by design (see #28 acceptance
+# criteria). Every update lands as a normal PR subject to the existing
+# required checks (rustfmt, Clippy, tests, docs, dependency policy,
+# OpenSpec/progress checks) and manual review.
+version: 2
+updates:
+  # --- Root Cargo workspace (crates/forma) ---
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "forma-radar"
+    commit-message:
+      prefix: "deps"
+    groups:
+      routine-patch-minor:
+        applies-to: version-updates
+        update-types:
+          - "patch"
+          - "minor"
+    # Security updates are intentionally left ungrouped (Dependabot never
+    # folds a security update into a version-update group), so they always
+    # surface as their own clearly-labeled PR rather than being buried in a
+    # routine batch.
+
+  # --- Authkestra OIDC candidate spike (protocol-engine adjacent) ---
+  - package-ecosystem: "cargo"
+    directory: "/experiments/dependencies/authkestra"
+    schedule:
+      interval: "daily"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "forma-radar"
+      - "protocol-engine"
+    commit-message:
+      prefix: "deps(authkestra)"
+    # No grouping here: this workspace pins Kevin's reviewed Authkestra
+    # fork and protocol-adjacent crates (see #52, #56). Every update,
+    # routine or not, needs isolated review against the fork pin and
+    # deny.toml rather than being batched with unrelated low-risk bumps.
+    ignore:
+      # authkestra-op/authkestra-engine are pinned to a specific reviewed
+      # fork commit (see Cargo.toml comments, #52, #56); Dependabot cannot
+      # usefully version-bump a git rev pin, and doing so without the same
+      # independent review this fork pin received would defeat the point.
+      - dependency-name: "authkestra-op"
+      - dependency-name: "authkestra-engine"
+
+  # --- Native Authkestra bridge experiment (protocol-engine adjacent) ---
+  - package-ecosystem: "cargo"
+    directory: "/experiments/dependencies/authkestra-native"
+    schedule:
+      interval: "daily"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "forma-radar"
+      - "protocol-engine"
+    commit-message:
+      prefix: "deps(authkestra-native)"
+    ignore:
+      - dependency-name: "authkestra-op"
+      - dependency-name: "authkestra-engine"
+
+  # --- oauth-as OAuth-only baseline spike ---
+  - package-ecosystem: "cargo"
+    directory: "/experiments/dependencies/oauth-as"
+    schedule:
+      interval: "daily"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "forma-radar"
+      - "protocol-engine"
+    commit-message:
+      prefix: "deps(oauth-as)"
+    # Protocol-candidate workspace: keep every update isolated for review
+    # rather than grouped, per #28 ("breaking/protocol-engine updates
+    # separate").
+
+  # --- OpenTelemetry journey observability experiment ---
+  - package-ecosystem: "cargo"
+    directory: "/experiments/observability/native-journey"
+    schedule:
+      interval: "daily"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "forma-radar"
+    commit-message:
+      prefix: "deps(native-journey)"
+    groups:
+      routine-patch-minor:
+        applies-to: version-updates
+        update-types:
+          - "patch"
+          - "minor"
+
+  # --- SQLite checkpoint storage experiment ---
+  - package-ecosystem: "cargo"
+    directory: "/experiments/storage/sqlite-checkpoints"
+    schedule:
+      interval: "daily"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "forma-radar"
+    commit-message:
+      prefix: "deps(sqlite-checkpoints)"
+    groups:
+      routine-patch-minor:
+        applies-to: version-updates
+        update-types:
+          - "patch"
+          - "minor"
+
+  # --- GitHub Actions used across .github/workflows ---
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "forma-radar"
+      - "github-actions"
+    commit-message:
+      prefix: "ci"
+    groups:
+      routine-actions:
+        applies-to: version-updates
+        update-types:
+          - "patch"
+          - "minor"
