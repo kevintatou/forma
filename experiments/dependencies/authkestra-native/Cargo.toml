@@ -13,11 +13,14 @@ forma = { version = "=0.1.0", path = "../../../crates/forma" }
 # reproducibility. This commit carries the reviewed fixes for
 # RUSTSEC-2026-0543 (chrono unmaintained, first-party usage migrated to
 # `time`) and RUSTSEC-2023-0071 (RSA Marvin Attack, runtime dependency
-# upgraded to 0.10 in authkestra-engine). See #52 (closed) and #56 for the
-# remaining pre-existing/unrelated advisory gaps on this fork, suppressed
-# via this repo's deny.toml.
-authkestra-op = { version = "=0.16.1", git = "https://github.com/kevintatou/authkestra", rev = "5b10f98fad3e19700c8a21befa82a0e65e35a1b3" }
-authkestra-engine = { version = "=0.16.1", git = "https://github.com/kevintatou/authkestra", rev = "5b10f98fad3e19700c8a21befa82a0e65e35a1b3", features = ["memory"] }
+# upgraded to 0.10 in authkestra-engine), plus the pre-sign claims
+# extension (CompositeOpStore::with_pre_sign_hook) rebased on top of
+# those fixes so this experiment does not have to choose between the
+# CVE fixes and the feature. See #52 (closed) and #56 for the remaining
+# pre-existing/unrelated advisory gaps on this fork, suppressed via this
+# repo's deny.toml.
+authkestra-op = { version = "=0.16.1", git = "https://github.com/kevintatou/authkestra", rev = "7c4f1ba1606d5151101e86f3e72aa5255ccc6d03" }
+authkestra-engine = { version = "=0.16.1", git = "https://github.com/kevintatou/authkestra", rev = "7c4f1ba1606d5151101e86f3e72aa5255ccc6d03", features = ["memory"] }
 jsonwebtoken = { version = "=12.0.0", features = ["rust_crypto"] }
 serde_json = "=1.0.157"
 tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "time", "net", "sync"] }

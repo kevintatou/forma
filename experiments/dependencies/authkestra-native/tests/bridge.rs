@@ -6,11 +6,24 @@ use authkestra_op::{
     OpConfig, OpStore,
     handlers::{AuthorizeOutcome, AuthorizeRequest, TokenRequest, TokenResponse, handle_token},
 };
-use forma::{LocalApplication, LocalError, SyntheticAuthentication};
+use forma::{
+    ClaimTarget, ClaimValue, LocalApplication, LocalError, SyntheticAuthentication,
+    SyntheticClaims, SyntheticGrantContext, SyntheticGrantEnrichment,
+};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use serde_json::{Value, json};
-use std::{collections::HashMap, process::Command};
-use support::{CLIENT, app_on, authorize, engine_at, router};
+use std::{
+    collections::HashMap,
+    process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+use support::{
+    CLIENT, DemoGrantEnrichment, app_on, authorize, engine_at, engine_at_with_provider, router,
+};
 use url::Url;
 
 const ISSUER: &str = "http://127.0.0.1:8081";
@@ -30,11 +43,15 @@ async fn engine<A: SyntheticAuthentication>(
 }
 
 fn request() -> AuthorizeRequest {
+    request_for_scope("openid profile")
+}
+
+fn request_for_scope(scope: &str) -> AuthorizeRequest {
     serde_json::from_value(json!({
         "client_id": CLIENT,
         "redirect_uri": REDIRECT,
         "response_type": "code",
-        "scope": "openid profile",
+        "scope": scope,
         "state": "synthetic-state",
         "code_challenge": CHALLENGE,
         "code_challenge_method": "S256",
@@ -63,8 +80,19 @@ async fn code<A: SyntheticAuthentication>(
     config: &OpConfig,
     store: &mut dyn OpStore,
 ) -> String {
+    code_for_scope(app, config, store, "openid profile").await
+}
+
+async fn code_for_scope<A: SyntheticAuthentication>(
+    app: &LocalApplication<A>,
+    config: &OpConfig,
+    store: &mut dyn OpStore,
+    scope: &str,
+) -> String {
     let AuthorizeOutcome::Redirect(location) =
-        authorize(app, request(), config, store).await.unwrap()
+        authorize(app, request_for_scope(scope), config, store)
+            .await
+            .unwrap()
     else {
         panic!("expected successful redirect");
     };
@@ -88,6 +116,22 @@ async fn native_application_identity_reaches_validated_oidc_grant() {
         .await
         .expect("valid token exchange");
     let id_token = result.id_token.expect("OIDC ID token");
+    let claims = verify(&tokens, &id_token);
+    let access = verify(&tokens, &result.access_token);
+    assert_eq!(claims["sub"], "native-synthetic-user");
+    assert_eq!(claims["nonce"], "synthetic-nonce");
+    assert_eq!(claims["display_tier"], "gold");
+    assert!(claims.get("membership").is_none());
+    assert_eq!(access["membership"], "gold");
+    assert!(access.get("display_tier").is_none());
+    assert!(
+        exchange(&code, VERIFIER, &config, store.as_mut(), &tokens)
+            .await
+            .is_none()
+    );
+}
+
+fn verify(tokens: &TokenManager, token: &str) -> Value {
     let public = tokens.public_jwk().expect("public key");
     let key = DecodingKey::from_rsa_components(
         public.n.as_deref().unwrap(),
@@ -99,16 +143,7 @@ async fn native_application_identity_reaches_validated_oidc_grant() {
     validation.set_audience(&[CLIENT]);
     validation.set_required_spec_claims(&["iss", "sub", "aud", "exp"]);
     validation.leeway = 0;
-    let claims = decode::<Value>(&id_token, &key, &validation)
-        .unwrap()
-        .claims;
-    assert_eq!(claims["sub"], "native-synthetic-user");
-    assert_eq!(claims["nonce"], "synthetic-nonce");
-    assert!(
-        exchange(&code, VERIFIER, &config, store.as_mut(), &tokens)
-            .await
-            .is_none()
-    );
+    decode::<Value>(token, &key, &validation).unwrap().claims
 }
 
 #[tokio::test]
@@ -149,6 +184,129 @@ async fn engine_rejects_wrong_pkce_after_native_authentication() {
         .await
         .is_none()
     );
+}
+
+struct CountingProvider(Arc<AtomicUsize>);
+
+impl SyntheticGrantEnrichment for CountingProvider {
+    async fn enrich_grant(
+        &self,
+        context: SyntheticGrantContext<'_>,
+    ) -> Result<SyntheticClaims, LocalError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(context.client().id().as_str(), CLIENT);
+        assert_eq!(context.identity().subject(), "native-synthetic-user");
+        DemoGrantEnrichment.enrich_grant(context).await
+    }
+}
+
+#[tokio::test]
+async fn provider_runs_only_for_valid_grants_and_respects_granted_scope() {
+    let app = app(false);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (config, mut store, tokens) =
+        engine_at_with_provider(&app, ISSUER, CountingProvider(calls.clone())).await;
+    let wrong = code(&app, &config, store.as_mut()).await;
+    assert!(
+        exchange(
+            &wrong,
+            "wrong-verifier-not-the-original-value-1234567",
+            &config,
+            store.as_mut(),
+            &tokens
+        )
+        .await
+        .is_none()
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let code = code_for_scope(&app, &config, store.as_mut(), "openid").await;
+    let response = exchange(&code, VERIFIER, &config, store.as_mut(), &tokens)
+        .await
+        .unwrap();
+    assert!(
+        verify(&tokens, &response.access_token)
+            .get("membership")
+            .is_none()
+    );
+    assert!(
+        verify(&tokens, response.id_token.as_ref().unwrap())
+            .get("display_tier")
+            .is_none()
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(
+        exchange(&code, VERIFIER, &config, store.as_mut(), &tokens)
+            .await
+            .is_none()
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+enum BadProvider {
+    Failure,
+    Protected,
+    WrongTarget,
+    MissingScope,
+    Oversize,
+    Timeout,
+}
+
+impl SyntheticGrantEnrichment for BadProvider {
+    async fn enrich_grant(
+        &self,
+        _context: SyntheticGrantContext<'_>,
+    ) -> Result<SyntheticClaims, LocalError> {
+        let mut claims = SyntheticClaims::new();
+        match self {
+            Self::Failure => return Err(LocalError::EnrichmentDenied),
+            Self::Protected => {
+                claims.insert(ClaimTarget::IdToken, "iss", ClaimValue::Text("bad".into()))?
+            }
+            Self::WrongTarget => claims.insert(
+                ClaimTarget::IdToken,
+                "membership",
+                ClaimValue::Text("gold".into()),
+            )?,
+            Self::MissingScope => claims.insert(
+                ClaimTarget::AccessToken,
+                "membership",
+                ClaimValue::Text("gold".into()),
+            )?,
+            Self::Oversize => claims.insert(
+                ClaimTarget::AccessToken,
+                "membership",
+                ClaimValue::Text("x".repeat(65)),
+            )?,
+            Self::Timeout => tokio::time::sleep(Duration::from_secs(2)).await,
+        }
+        Ok(claims)
+    }
+}
+
+#[tokio::test]
+async fn enrichment_failures_never_return_tokens() {
+    let app = app(false);
+    for (provider, scope) in [
+        (BadProvider::Failure, "openid profile"),
+        (BadProvider::Protected, "openid profile"),
+        (BadProvider::WrongTarget, "openid profile"),
+        (BadProvider::MissingScope, "openid"),
+        (BadProvider::Oversize, "openid profile"),
+        (BadProvider::Timeout, "openid profile"),
+    ] {
+        let (config, mut store, tokens) = engine_at_with_provider(&app, ISSUER, provider).await;
+        let code = code_for_scope(&app, &config, store.as_mut(), scope).await;
+        assert!(
+            exchange(&code, VERIFIER, &config, store.as_mut(), &tokens)
+                .await
+                .is_none()
+        );
+        assert!(
+            exchange(&code, VERIFIER, &config, store.as_mut(), &tokens)
+                .await
+                .is_none()
+        );
+    }
 }
 
 mod browser {
