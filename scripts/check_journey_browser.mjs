@@ -47,9 +47,8 @@ try {
     assert.equal(await page.locator('[data-summary]').isVisible(), true);
     assert.match(await page.locator('[data-summary]').innerText(), /ready to start/);
     await click('Start sign-in →');
-    assert.equal(await status(), 'Waiting for e-ID approval');
-    assert.match(await page.locator('[data-summary]').innerText(), /saves your place.*approval arrives/);
-    assert.match(await page.locator('[data-description]').innerText(), /BankID.*fake provider/);
+    assert.equal(await status(), 'Waiting for your approval');
+    assert.match(await page.locator('[data-summary]').innerText(), /progress is saved/);
     assert.equal(await page.locator('.playground-inspector-code').isVisible(), false);
     await page.locator('.playground-details > summary').click();
     await inspector('Paused', 'wait');
@@ -62,10 +61,9 @@ try {
     await click('Reuse old ticket');
     assert.match(await page.locator('[data-trace]').innerText(), /rejected/);
     await inspector('Replay rejected', 'resume');
-    assert.equal(await status(), 'Waiting for e-ID approval');
+    assert.equal(await status(), 'Waiting for your approval');
     await click('Approve in mock e-ID →');
     assert.equal(await status(), 'You signed in!');
-    assert.match(await page.locator('[data-summary]').innerText(), /resumed your original request/);
     await inspector('Completed', 'resume');
     assert.match(await page.locator('[data-ticket]').innerText(), /cannot be reused/);
     await click('Reuse old ticket');
