@@ -10,7 +10,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let address = listener.local_addr()?;
     let issuer = format!("http://{address}");
     let app = support::app_on(false, address);
-    let router = support::router(app, &issuer).await;
+    let router = support::router(app, &issuer, true).await;
     println!("Forma synthetic development preview: {issuer}/");
     println!("Loopback only. No real credentials. Press Ctrl-C to stop.");
     axum::serve(listener, router).await?;

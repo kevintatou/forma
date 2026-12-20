@@ -32,6 +32,11 @@ use std::{
 };
 use tokio::sync::Mutex;
 
+pub(crate) mod resumable;
+mod transport;
+use forma::SyntheticJourneyStore;
+use transport::WebPending;
+
 pub(crate) const CLIENT: &str = "native-demo";
 
 // Application-side components intentionally use only Forma contracts.
@@ -263,6 +268,9 @@ struct Host<A> {
     config: OpConfig,
     store: Box<dyn OpStore>,
     tokens: TokenManager,
+    resumable: bool,
+    pending: HashMap<String, WebPending>,
+    checkpoints: SyntheticJourneyStore<bool>,
 }
 type Shared<A> = Arc<Mutex<Host<A>>>;
 
@@ -282,9 +290,13 @@ async fn jwks<A: SyntheticAuthentication>(State(host): State<Shared<A>>) -> Json
 
 async fn authorization<A: SyntheticAuthentication>(
     State(host): State<Shared<A>>,
+    headers: axum::http::HeaderMap,
     Query(req): Query<AuthorizeRequest>,
 ) -> Response {
     let mut host = host.lock().await;
+    if host.resumable {
+        return transport::begin(&mut host, &headers, req).await;
+    }
     let Host {
         app, config, store, ..
     } = &mut *host;
@@ -328,6 +340,7 @@ async fn page() -> Response {
 pub(crate) async fn router<A: SyntheticAuthentication + 'static>(
     app: LocalApplication<A>,
     issuer: &str,
+    resumable: bool,
 ) -> Router {
     let (config, store, tokens) = engine_at(&app, issuer).await;
     let host = Arc::new(Mutex::new(Host {
@@ -335,6 +348,9 @@ pub(crate) async fn router<A: SyntheticAuthentication + 'static>(
         config,
         store,
         tokens,
+        resumable,
+        pending: HashMap::new(),
+        checkpoints: SyntheticJourneyStore::new(),
     }));
     Router::new()
         .route("/", get(page))
@@ -343,5 +359,9 @@ pub(crate) async fn router<A: SyntheticAuthentication + 'static>(
         .route("/jwks.json", get(jwks::<A>))
         .route("/authorize", get(authorization::<A>))
         .route("/token", post(token::<A>))
+        .route(
+            "/continue",
+            post(transport::resume::<A>).layer(axum::extract::DefaultBodyLimit::max(1024)),
+        )
         .with_state(host)
 }
