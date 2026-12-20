@@ -9,7 +9,7 @@ use authkestra_op::{
         AuthorizeOutcome, AuthorizeRequest, JwksResponse, OidcDiscovery, TokenRequest,
         handle_authorize, handle_token,
     },
-    store::CompositeOpStore,
+    store::{CompositeOpStore, PreSignClaims, PreSignClaimsError, PreSignHook},
 };
 use axum::{
     Form, Json, Router,
@@ -19,8 +19,9 @@ use axum::{
     routing::{get, post},
 };
 use forma::{
-    ClientId, LocalApplication, LocalClient, LocalError, LoopbackRedirect, SyntheticAuthentication,
-    SyntheticCheck, SyntheticContext, SyntheticFlow, SyntheticIdentity,
+    ClaimTarget, ClaimValue, ClientId, LocalApplication, LocalClient, LocalError, LocalScope,
+    LoopbackRedirect, SyntheticAuthentication, SyntheticCheck, SyntheticClaims, SyntheticContext,
+    SyntheticFlow, SyntheticGrantContext, SyntheticGrantEnrichment, SyntheticIdentity,
 };
 use std::{
     collections::HashMap,
@@ -78,9 +79,109 @@ pub(crate) fn app_on(
     app
 }
 
+// Developer code has no access to the engine, raw token, or signing key.
+pub(crate) struct DemoGrantEnrichment;
+
+impl SyntheticGrantEnrichment for DemoGrantEnrichment {
+    async fn enrich_grant(
+        &self,
+        context: SyntheticGrantContext<'_>,
+    ) -> Result<SyntheticClaims, LocalError> {
+        let mut claims = SyntheticClaims::new();
+        if context.scopes().contains(&LocalScope::Profile) {
+            claims.insert(
+                ClaimTarget::AccessToken,
+                "membership",
+                ClaimValue::Text("gold".into()),
+            )?;
+            claims.insert(
+                ClaimTarget::IdToken,
+                "display_tier",
+                ClaimValue::Text("gold".into()),
+            )?;
+        }
+        Ok(claims)
+    }
+}
+
+// Experiment-only policy: one registered synthetic client, explicit profile
+// scope, target-specific allowlist, bounded text payloads and deadline.
+fn project(
+    claims: &SyntheticClaims,
+    scopes: &[LocalScope],
+) -> Result<PreSignClaims, PreSignClaimsError> {
+    let mut result = PreSignClaims::default();
+    for (target, allowed, output) in [
+        (ClaimTarget::AccessToken, "membership", &mut result.access),
+        (ClaimTarget::IdToken, "display_tier", &mut result.id),
+    ] {
+        for (name, value) in claims.iter(target) {
+            let ClaimValue::Text(value) = value else {
+                return Err(PreSignClaimsError);
+            };
+            if name != allowed
+                || !scopes.contains(&LocalScope::Profile)
+                || value.is_empty()
+                || value.len() > 64
+                || !value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            {
+                return Err(PreSignClaimsError);
+            }
+            output.insert(name.into(), serde_json::Value::String(value.clone()));
+        }
+    }
+    Ok(result)
+}
+
+fn grant_hook<E: SyntheticGrantEnrichment + 'static>(
+    client: LocalClient,
+    provider: E,
+) -> PreSignHook {
+    let provider = Arc::new(provider);
+    Arc::new(move |subject, client_id, granted_scope| {
+        let client = client.clone();
+        let provider = Arc::clone(&provider);
+        Box::pin(async move {
+            if client.id().as_str() != client_id {
+                return Err(PreSignClaimsError);
+            }
+            let identity = SyntheticIdentity::new(subject).map_err(|_| PreSignClaimsError)?;
+            let scopes = granted_scope
+                .split_ascii_whitespace()
+                .map(|scope| match scope {
+                    "openid" => Ok(LocalScope::OpenId),
+                    "profile" => Ok(LocalScope::Profile),
+                    _ => Err(PreSignClaimsError),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let context = SyntheticGrantContext::from_adapter(&client, &identity, &scopes)
+                .map_err(|_| PreSignClaimsError)?;
+            let proposed =
+                tokio::time::timeout(Duration::from_millis(500), provider.enrich_grant(context))
+                    .await
+                    .map_err(|_| PreSignClaimsError)?
+                    .map_err(|_| PreSignClaimsError)?;
+            project(&proposed, &scopes)
+        })
+    })
+}
+
 pub(crate) async fn engine_at<A: SyntheticAuthentication>(
     app: &LocalApplication<A>,
     issuer: &str,
+) -> (OpConfig, Box<dyn OpStore>, TokenManager) {
+    engine_at_with_provider(app, issuer, DemoGrantEnrichment).await
+}
+
+pub(crate) async fn engine_at_with_provider<
+    A: SyntheticAuthentication,
+    E: SyntheticGrantEnrichment + 'static,
+>(
+    app: &LocalApplication<A>,
+    issuer: &str,
+    provider: E,
 ) -> (OpConfig, Box<dyn OpStore>, TokenManager) {
     let local = app.client(&ClientId::new(CLIENT).unwrap()).unwrap();
     let clients = MemoryStore::<ClientRegistration>::new();
@@ -109,7 +210,8 @@ pub(crate) async fn engine_at<A: SyntheticAuthentication>(
         MemoryStore::<authkestra_op::code::AuthorizationCode>::new(),
         MemoryStore::<authkestra_op::refresh::RefreshToken>::new(),
         MemoryStore::<authkestra_op::device::DeviceCodeSession>::new(),
-    );
+    )
+    .with_pre_sign_hook(grant_hook(local.clone(), provider));
     let config = OpConfig {
         issuer: issuer.into(),
         scopes_supported: vec!["openid".into(), "profile".into()],

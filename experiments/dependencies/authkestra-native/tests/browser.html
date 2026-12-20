@@ -73,9 +73,15 @@
     assert(claims.iss === m.issuer && (claims.aud === client || (Array.isArray(claims.aud) && claims.aud.length === 1 && claims.aud[0] === client))
         && claims.sub === 'mock-external-user' && claims.nonce === saved.nonce
         && Number.isInteger(claims.exp) && claims.exp > now && Number.isInteger(claims.iat), 'claims');
+    assert(claims.display_tier === 'gold' && !Object.hasOwn(claims, 'membership'), 'ID token claim separation');
+    const [ah,ap,signature] = t.access_token.split('.');
+    const accessHead = obj(ah), accessClaims = obj(ap);
+    assert(accessHead.alg === 'RS256' && accessHead.kid === head.kid, 'access algorithm/key');
+    assert(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64(signature), new TextEncoder().encode(ah+'.'+ap)), 'access signature');
+    assert(accessClaims.membership === 'gold' && !Object.hasOwn(accessClaims, 'display_tier'), 'access token claim separation');
     const replay = await fetch(m.token_endpoint, {method:'POST',body:params});
     assert(replay.status === 400 && (await replay.json()).error === 'invalid_grant', 'replay');
-    document.getElementById('status').textContent = 'Resumed synthetic identity verified using browser Web Crypto.';
+    document.getElementById('status').textContent = 'Resumed synthetic identity and separated custom claims verified using browser Web Crypto.';
     document.body.dataset.journey = 'resumed';
     document.body.dataset.result = 'verified';
 })().catch(err => {

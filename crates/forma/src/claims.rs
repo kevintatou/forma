@@ -1,4 +1,4 @@
-use crate::{LocalError, SyntheticContext, SyntheticIdentity};
+use crate::{LocalClient, LocalError, LocalScope, SyntheticContext, SyntheticIdentity};
 use std::{collections::BTreeMap, future::Future};
 
 /// Scalar and string-list values supported by the synthetic preview.
@@ -112,6 +112,15 @@ impl SyntheticClaims {
             ClaimTarget::IdToken => self.id.get(name),
         }
     }
+
+    /// Enumerate proposed values so adapters can reject every unapproved claim.
+    pub fn iter(&self, target: ClaimTarget) -> impl Iterator<Item = (&str, &ClaimValue)> {
+        let claims = match target {
+            ClaimTarget::AccessToken => &self.access,
+            ClaimTarget::IdToken => &self.id,
+        };
+        claims.iter().map(|(name, value)| (name.as_str(), value))
+    }
 }
 
 /// Application-owned enrichment of a successful synthetic identity.
@@ -122,6 +131,60 @@ pub trait SyntheticClaimEnrichment: Send + Sync {
         &self,
         context: SyntheticContext<'_>,
         identity: &SyntheticIdentity,
+    ) -> impl Future<Output = Result<SyntheticClaims, LocalError>> + Send;
+}
+
+/// Synthetic token-phase input from a trusted protocol adapter after grant
+/// validation. Constructing this value does not authenticate anyone and is
+/// not proof that an OAuth grant was validated.
+pub struct SyntheticGrantContext<'a> {
+    client: &'a LocalClient,
+    identity: &'a SyntheticIdentity,
+    scopes: &'a [LocalScope],
+}
+
+impl<'a> SyntheticGrantContext<'a> {
+    /// Check the local registration snapshot and exact granted scope set.
+    /// The adapter remains responsible for actual grant validation.
+    pub fn from_adapter(
+        client: &'a LocalClient,
+        identity: &'a SyntheticIdentity,
+        scopes: &'a [LocalScope],
+    ) -> Result<Self, LocalError> {
+        if !scopes.contains(&LocalScope::OpenId)
+            || scopes
+                .iter()
+                .enumerate()
+                .any(|(i, scope)| !client.scopes().contains(scope) || scopes[..i].contains(scope))
+        {
+            return Err(LocalError::EnrichmentDenied);
+        }
+        Ok(Self {
+            client,
+            identity,
+            scopes,
+        })
+    }
+
+    pub fn client(&self) -> &LocalClient {
+        self.client
+    }
+
+    pub fn identity(&self) -> &SyntheticIdentity {
+        self.identity
+    }
+
+    pub fn scopes(&self) -> &[LocalScope] {
+        self.scopes
+    }
+}
+
+/// Application-owned token-phase enrichment, invoked by a trusted adapter
+/// only after the actual grant passed. No raw tokens or engine types.
+pub trait SyntheticGrantEnrichment: Send + Sync {
+    fn enrich_grant(
+        &self,
+        context: SyntheticGrantContext<'_>,
     ) -> impl Future<Output = Result<SyntheticClaims, LocalError>> + Send;
 }
 
