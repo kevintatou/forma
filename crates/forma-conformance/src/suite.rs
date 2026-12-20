@@ -1,0 +1,161 @@
+//! The shared cases. Each returns `Err(description)` on the first failure.
+
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use forma::{
+    AuthorizationRequest, Capability, ClientId, CodeExchange, EngineError, GuardedEngine,
+    PkceChallenge, PkceVerifier, ProtocolEngine, SyntheticIdentity,
+};
+use sha2::{Digest, Sha256};
+
+pub const CLIENT: &str = "conformance-client";
+pub const REDIRECT: &str = "http://127.0.0.1:8080/callback";
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+
+type Check = Result<(), String>;
+
+fn client() -> ClientId {
+    ClientId::new(CLIENT).expect("fixed client id is valid")
+}
+
+fn verifier(value: &str) -> PkceVerifier {
+    PkceVerifier::new(value).expect("fixed verifier is valid")
+}
+
+/// S256 challenge for a verifier, computed with an audited SHA-256 library.
+pub fn challenge_for(verifier: &str) -> PkceChallenge {
+    let digest = Sha256::digest(verifier.as_bytes());
+    PkceChallenge::s256(URL_SAFE_NO_PAD.encode(digest)).expect("S256 digest is 43 characters")
+}
+
+fn request(id_token: bool) -> AuthorizationRequest {
+    let subject = SyntheticIdentity::new("synthetic-subject").expect("valid subject");
+    let request = AuthorizationRequest::new(client(), REDIRECT, subject, challenge_for(VERIFIER));
+    if id_token {
+        request.with_id_token()
+    } else {
+        request
+    }
+}
+
+fn expect_err<T>(result: Result<T, EngineError>, expected: EngineError, case: &str) -> Check {
+    match result {
+        Err(error) if error == expected => Ok(()),
+        Err(error) => Err(format!("{case}: expected {expected:?}, got {error:?}")),
+        Ok(_) => Err(format!("{case}: expected {expected:?}, got success")),
+    }
+}
+
+/// Run every case. Cases needing capabilities the engine lacks assert that
+/// the request fails closed instead of being skipped.
+pub async fn run<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
+    happy_path(engine).await?;
+    wrong_verifier(engine).await?;
+    replay(engine).await?;
+    redirect_mismatch(engine).await?;
+    wrong_client(engine).await?;
+    id_token(engine).await
+}
+
+async fn happy_path<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
+    let code = engine
+        .authorize(request(false))
+        .await
+        .map_err(|e| format!("happy path authorize: {e}"))?;
+    let tokens = engine
+        .exchange(CodeExchange::new(
+            client(),
+            REDIRECT,
+            code,
+            verifier(VERIFIER),
+        ))
+        .await
+        .map_err(|e| format!("happy path exchange: {e}"))?;
+    if tokens.access_token().is_empty() {
+        return Err("happy path: empty access token".into());
+    }
+    if tokens.id_token().is_some() {
+        return Err("happy path: ID token issued without being requested".into());
+    }
+    Ok(())
+}
+
+async fn wrong_verifier<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
+    let code = engine
+        .authorize(request(false))
+        .await
+        .map_err(|e| e.to_string())?;
+    let wrong = verifier("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    let result = engine
+        .exchange(CodeExchange::new(client(), REDIRECT, code, wrong))
+        .await;
+    expect_err(result, EngineError::InvalidGrant, "incorrect verifier")
+}
+
+async fn replay<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
+    let code = engine
+        .authorize(request(false))
+        .await
+        .map_err(|e| e.to_string())?;
+    let first = CodeExchange::new(client(), REDIRECT, code.clone(), verifier(VERIFIER));
+    engine
+        .exchange(first)
+        .await
+        .map_err(|e| format!("replay setup: {e}"))?;
+    let again = CodeExchange::new(client(), REDIRECT, code, verifier(VERIFIER));
+    expect_err(
+        engine.exchange(again).await,
+        EngineError::InvalidGrant,
+        "code replay",
+    )
+}
+
+async fn redirect_mismatch<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
+    let code = engine
+        .authorize(request(false))
+        .await
+        .map_err(|e| e.to_string())?;
+    let other = "http://127.0.0.1:8080/other";
+    let result = engine
+        .exchange(CodeExchange::new(client(), other, code, verifier(VERIFIER)))
+        .await;
+    expect_err(result, EngineError::InvalidGrant, "redirect mismatch")
+}
+
+async fn wrong_client<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
+    let code = engine
+        .authorize(request(false))
+        .await
+        .map_err(|e| e.to_string())?;
+    let other = ClientId::new("someone-else").expect("valid client id");
+    let result = engine
+        .exchange(CodeExchange::new(other, REDIRECT, code, verifier(VERIFIER)))
+        .await;
+    expect_err(result, EngineError::InvalidGrant, "client mismatch")
+}
+
+async fn id_token<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
+    if !engine.supports(Capability::IdToken) {
+        return expect_err(
+            engine.authorize(request(true)).await,
+            EngineError::Unsupported(Capability::IdToken),
+            "unsupported ID token must fail closed",
+        );
+    }
+    let code = engine
+        .authorize(request(true))
+        .await
+        .map_err(|e| format!("ID token authorize: {e}"))?;
+    let tokens = engine
+        .exchange(CodeExchange::new(
+            client(),
+            REDIRECT,
+            code,
+            verifier(VERIFIER),
+        ))
+        .await
+        .map_err(|e| format!("ID token exchange: {e}"))?;
+    match tokens.id_token() {
+        Some(token) if !token.is_empty() => Ok(()),
+        _ => Err("ID token requested and advertised but not issued".into()),
+    }
+}

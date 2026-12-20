@@ -1,0 +1,17 @@
+[package]
+name = "forma-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Engine-neutral conformance suite for Forma protocol adapters (not published)"
+publish = false
+
+[dependencies]
+forma = { version = "0.1.0", path = "../forma" }
+sha2 = "0.10"
+base64 = "0.22"
+
+[lints]
+workspace = true

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/forma"]
+members = ["crates/forma", "crates/forma-conformance"]
 resolver = "3"
 
 [workspace.package]

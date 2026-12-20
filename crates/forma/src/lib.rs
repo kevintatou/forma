@@ -4,6 +4,7 @@
 //! authentication API is deliberately synthetic and must not serve real users.
 
 mod claims;
+mod engine;
 mod flow;
 mod journey;
 mod local;
@@ -11,6 +12,10 @@ mod local;
 pub use claims::{
     ClaimTarget, ClaimValue, SyntheticClaimEnrichment, SyntheticClaimPipeline, SyntheticClaims,
     SyntheticEnrichedIdentity, SyntheticGrantContext, SyntheticGrantEnrichment,
+};
+pub use engine::{
+    AuthorizationCode, AuthorizationRequest, Capability, CodeExchange, EngineError, GuardedEngine,
+    IssuedTokens, PkceChallenge, PkceVerifier, ProtocolEngine,
 };
 pub use flow::{SyntheticCheck, SyntheticFlow};
 pub use journey::{
