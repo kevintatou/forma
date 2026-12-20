@@ -1,0 +1,84 @@
+use forma::{
+    AuthorizationRequest, Capability, ClientId, EngineError, GuardedEngine, PkceChallenge,
+    ProtocolEngine, SyntheticIdentity,
+};
+use forma_conformance::{
+    double::InMemoryEngine,
+    suite::{self, challenge_for},
+};
+use std::{
+    future::Future,
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
+
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+    }
+}
+
+#[test]
+fn suite_passes_with_id_token_support() {
+    let engine = GuardedEngine::new(InMemoryEngine::new(true));
+    assert_eq!(block_on(suite::run(&engine)), Ok(()));
+}
+
+#[test]
+fn suite_passes_and_fails_closed_without_id_token_support() {
+    let engine = GuardedEngine::new(InMemoryEngine::new(false));
+    assert_eq!(block_on(suite::run(&engine)), Ok(()));
+}
+
+/// An adapter that advertises nothing must be refused before it is called.
+struct Silent;
+
+impl ProtocolEngine for Silent {
+    fn capabilities(&self) -> &[Capability] {
+        &[]
+    }
+
+    fn authorize(
+        &self,
+        _: AuthorizationRequest,
+    ) -> impl Future<Output = Result<forma::AuthorizationCode, EngineError>> + Send {
+        panic!("guard must refuse before calling the engine");
+        #[allow(unreachable_code)]
+        std::future::ready(Err(EngineError::Failed))
+    }
+
+    fn exchange(
+        &self,
+        _: forma::CodeExchange,
+    ) -> impl Future<Output = Result<forma::IssuedTokens, EngineError>> + Send {
+        panic!("guard must refuse before calling the engine");
+        #[allow(unreachable_code)]
+        std::future::ready(Err(EngineError::Failed))
+    }
+}
+
+#[test]
+fn engine_without_capabilities_is_refused_before_delegation() {
+    let engine = GuardedEngine::new(Silent);
+    let request = AuthorizationRequest::new(
+        ClientId::new("c").unwrap(),
+        "http://127.0.0.1:1/cb",
+        SyntheticIdentity::new("s").unwrap(),
+        challenge_for("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+    );
+    assert_eq!(
+        block_on(engine.authorize(request)).unwrap_err(),
+        EngineError::Unsupported(Capability::AuthorizationCode)
+    );
+}
+
+#[test]
+fn pkce_values_reject_malformed_input() {
+    assert!(PkceChallenge::s256("short").is_err());
+    assert!(forma::PkceVerifier::new("too-short").is_err());
+    assert!(forma::PkceVerifier::new("a".repeat(129)).is_err());
+}
