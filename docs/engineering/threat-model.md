@@ -1,0 +1,57 @@
+# Threat model and conformance baseline — local walking skeleton
+
+Status: **draft for owner review**, not an approved security review. Issue #3; gates #13. Refs ADR 0005, ADR 0006.
+
+## Scope
+
+The v0.0.1 walking skeleton: a local, loopback-only authorization-code flow with S256 PKCE for one code-defined public client and synthetic users. It is **not** safe for real users, real credentials or any non-loopback listener. Nothing here is a release claim.
+
+## Assets
+
+- Authorization codes, access tokens and ID tokens (confidentiality, single use, integrity).
+- Signing keys (development keys only in this scope).
+- The client registration (client ID and exact redirect).
+- Synthetic subject identity.
+
+## Trust boundaries
+
+1. Browser or user agent to the local listener: untrusted input.
+2. Application code to Forma core: application is trusted for business logic, not for protocol decisions.
+3. Forma core to the engine adapter: the adapter and engine own protocol and cryptography; Forma refuses unadvertised capabilities.
+4. Dev signing keys to everything else: keys never leave the dev environment and are never reused outside it.
+
+## Threats, mitigations and the test that proves them
+
+Status values: **tested** means an automated test exercises it today; **planned** means no test exists yet and the item blocks any release claim.
+
+| # | Threat | Mitigation | Status |
+|---|---|---|---|
+| T1 | Authorization code replay | Codes are single use; the engine consumes before issuing. All grant failures return `InvalidGrant`. | tested (conformance `replay`, both adapters) |
+| T2 | Code interception without the verifier | S256 PKCE required; wrong verifier rejected. `plain` and missing PKCE rejected by the engine. | tested (`wrong_verifier`); `plain`/missing PKCE tested on oauth-as experiment, **planned** for the Authkestra adapter |
+| T3 | Open redirect or redirect substitution | Exact registered redirect; loopback only, no wildcards or queries (`LoopbackRedirect`). Mismatch rejected at exchange. | tested (`redirect_mismatch`; unit tests in `local_contract`) |
+| T4 | Code used by a different client | Client binding checked at exchange. | tested (`wrong_client`) |
+| T5 | Silent capability downgrade (for example no ID token) | `GuardedEngine` refuses requests for capabilities the engine does not advertise. | tested (`id_token` fail-closed; `engine_without_capabilities_is_refused_before_delegation`) |
+| T6 | Error messages reveal which check failed | One `InvalidGrant` for all grant failures. | tested indirectly (suite expects the same error for each case) |
+| T7 | Secrets in logs or `Debug` output | Codes, verifiers, tokens and challenges redact in `Debug`. No code or token logging. | tested for types; log review **planned** |
+| T8 | Forged or wrong token accepted by clients | Independent verifier checks issuer, audience, signature, expiry and, for ID tokens, nonce. | **planned** for Authkestra (#13); introspection check exists for oauth-as opaque tokens |
+| T9 | Protected claims overwritten by application claims | Protocol-owned claim names rejected (`ProtectedClaim`); collisions fail. | tested (`claims_contract`) |
+| T10 | Failed extension or enrichment still issues tokens | Enrichment failure returns `EnrichmentDenied`; no tokens issued. | tested (`claims_contract`); engine-level hook failure **planned** |
+| T11 | Expired code accepted | Short TTL enforced by the engine. | tested on oauth-as experiment; **planned** as a shared suite case |
+| T12 | Session or journey continuation replay | Continuation capability is consumed before the provider is called; not serializable. | tested (`journey_contract`) |
+| T13 | Development keys used in production | Dev keys generated per run, labeled, never committed. | **planned** (check in CI that no private key material is committed) |
+| T14 | Dependency compromise or known-vulnerable engine | Pinned versions, `cargo deny`, individually justified ignores (#56). | tested in CI; open advisories listed in #56 |
+
+## Explicit non-goals and limits
+
+No real users or credentials, no public listener, no refresh tokens, no device grant, no confidential-client authentication, no rate limiting, no independent security review. Do not claim OIDC until discovery, JWKS, ID token and nonce are independently verified.
+
+## Executable test plan (to be added with #13)
+
+1. Add `expired code`, `missing PKCE` and `plain PKCE` cases to the shared suite so every adapter runs them.
+2. Add an independent verifier (separate crate or script, not the engine's own library) that checks issuer, audience, signature, expiry and nonce for Authkestra ID tokens, with negative cases for each.
+3. Add a CI check that fails if private key material or tokens appear in the repository.
+4. Re-run the full list on every engine bump (ADR 0006, engine pin policy).
+
+## Review
+
+Needs owner review before it is cited as the threat model for any release. Until then the status table above is the honest record of what is and is not tested.
