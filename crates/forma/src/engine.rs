@@ -122,6 +122,30 @@ impl fmt::Debug for PkceVerifier {
     }
 }
 
+/// An OpenID Connect nonce: 1 to 256 visible ASCII characters. Never printed.
+#[derive(Clone, Eq, PartialEq)]
+pub struct Nonce(String);
+
+impl Nonce {
+    pub fn new(value: impl Into<String>) -> Result<Self, EngineError> {
+        let value = value.into();
+        if value.is_empty() || value.len() > 256 || !value.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(EngineError::InvalidRequest);
+        }
+        Ok(Self(value))
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Nonce {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Nonce(..)")
+    }
+}
+
 /// An opaque, single-use authorization code. Never printed.
 #[derive(Clone, Eq, PartialEq)]
 pub struct AuthorizationCode(String);
@@ -154,6 +178,7 @@ pub struct AuthorizationRequest {
     subject: SyntheticIdentity,
     challenge: PkceChallenge,
     id_token: bool,
+    nonce: Option<Nonce>,
 }
 
 impl AuthorizationRequest {
@@ -169,6 +194,7 @@ impl AuthorizationRequest {
             subject,
             challenge,
             id_token: false,
+            nonce: None,
         }
     }
 
@@ -177,6 +203,19 @@ impl AuthorizationRequest {
     pub fn with_id_token(mut self) -> Self {
         self.id_token = true;
         self
+    }
+
+    /// Bind the ID token to a client-supplied nonce. Implies an ID token, so
+    /// it is refused if the engine cannot issue one.
+    #[must_use]
+    pub fn with_nonce(mut self, nonce: Nonce) -> Self {
+        self.id_token = true;
+        self.nonce = Some(nonce);
+        self
+    }
+
+    pub fn nonce(&self) -> Option<&Nonce> {
+        self.nonce.as_ref()
     }
 
     pub fn client(&self) -> &ClientId {

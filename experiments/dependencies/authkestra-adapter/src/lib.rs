@@ -113,7 +113,7 @@ impl ProtocolEngine for AuthkestraEngine {
         } else {
             "profile"
         };
-        let native: AuthorizeRequest = serde_json::from_value(serde_json::json!({
+        let mut fields = serde_json::json!({
             "client_id": request.client().as_str(),
             "redirect_uri": request.redirect(),
             "response_type": "code",
@@ -121,8 +121,12 @@ impl ProtocolEngine for AuthkestraEngine {
             "state": "forma-state",
             "code_challenge": request.challenge().as_str(),
             "code_challenge_method": "S256",
-        }))
-        .map_err(|_| EngineError::InvalidRequest)?;
+        });
+        if let Some(nonce) = request.nonce() {
+            fields["nonce"] = nonce.expose().into();
+        }
+        let native: AuthorizeRequest =
+            serde_json::from_value(fields).map_err(|_| EngineError::InvalidRequest)?;
         let identity = Identity {
             provider_id: "forma-synthetic".into(),
             external_id: request.subject().subject().into(),
