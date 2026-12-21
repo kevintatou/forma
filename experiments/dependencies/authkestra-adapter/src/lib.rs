@@ -1,0 +1,161 @@
+//! Authkestra OP behind Forma's [`forma::ProtocolEngine`] contract.
+//!
+//! Experiment only: not an approved production adapter, and it depends on a
+//! fork pinned by commit (see `docs/engineering/engine-pin-policy.md`). All
+//! Authkestra types stay in this crate. It advertises authorization code,
+//! PKCE S256 and ID token; the ID token is requested through the `openid`
+//! scope.
+
+use authkestra_engine::{
+    auth::state::Identity,
+    store::{KvStore, memory::MemoryStore},
+    token::TokenManager,
+};
+use authkestra_op::{
+    ClientRegistration, GrantType, OpConfig, OpStore,
+    handlers::{AuthorizeOutcome, AuthorizeRequest, TokenRequest, handle_authorize, handle_token},
+    store::CompositeOpStore,
+};
+use forma::{
+    AuthorizationCode, AuthorizationRequest, Capability, CodeExchange, EngineError, IssuedTokens,
+    ProtocolEngine,
+};
+use std::{collections::HashMap, time::Duration};
+use tokio::sync::Mutex;
+use url::Url;
+
+/// An in-memory Authkestra OP with explicitly registered public clients.
+pub struct AuthkestraEngine {
+    config: OpConfig,
+    store: Mutex<Box<dyn OpStore>>,
+    tokens: TokenManager,
+}
+
+impl AuthkestraEngine {
+    /// Register `(client id, exact redirect)` pairs as public code+PKCE
+    /// clients. `private_key_pem` is a development RSA key; never a real one.
+    pub async fn new(
+        issuer: &str,
+        private_key_pem: &[u8],
+        clients: &[(&str, &str)],
+    ) -> Result<Self, EngineError> {
+        let registrations = MemoryStore::<ClientRegistration>::new();
+        for (id, redirect) in clients {
+            #[allow(deprecated)]
+            let registration = ClientRegistration {
+                client_id: (*id).into(),
+                client_secret_hash: None,
+                redirect_uris: vec![(*redirect).into()],
+                grant_types: vec![GrantType::AuthorizationCode],
+                scopes: vec!["openid".into(), "profile".into()],
+                require_pkce: true,
+                allowed_audiences: vec![],
+                token_endpoint_auth_method: None,
+                jwks: None,
+            };
+            registrations
+                .set(id, registration, Duration::from_secs(3600))
+                .await
+                .map_err(|_| EngineError::Failed)?;
+        }
+        let store = CompositeOpStore::new(
+            registrations,
+            MemoryStore::<authkestra_op::code::AuthorizationCode>::new(),
+            MemoryStore::<authkestra_op::refresh::RefreshToken>::new(),
+            MemoryStore::<authkestra_op::device::DeviceCodeSession>::new(),
+        );
+        let config = OpConfig {
+            issuer: issuer.into(),
+            scopes_supported: vec!["openid".into(), "profile".into()],
+            response_types_supported: vec!["code".into()],
+            grant_types_supported: vec!["authorization_code".into()],
+            id_token_signing_alg: "RS256".into(),
+            authorization_code_ttl_secs: 60,
+            access_token_ttl_secs: 300,
+            device_code_ttl_secs: 600,
+            token_exchange_enabled: false,
+        };
+        let tokens = TokenManager::new_asymmetric(
+            private_key_pem,
+            Some(issuer.into()),
+            Some("ephemeral-key".into()),
+        )
+        .map_err(|_| EngineError::Failed)?;
+        Ok(Self {
+            config,
+            store: Mutex::new(Box::new(store)),
+            tokens,
+        })
+    }
+
+    /// Public JWK components for independent verification of issued tokens.
+    pub fn public_jwk(&self) -> Option<(String, String)> {
+        let jwk = self.tokens.public_jwk()?;
+        Some((jwk.n?, jwk.e?))
+    }
+}
+
+impl ProtocolEngine for AuthkestraEngine {
+    fn capabilities(&self) -> &[Capability] {
+        &[
+            Capability::AuthorizationCode,
+            Capability::PkceS256,
+            Capability::IdToken,
+        ]
+    }
+
+    async fn authorize(
+        &self,
+        request: AuthorizationRequest,
+    ) -> Result<AuthorizationCode, EngineError> {
+        let scope = if request.wants_id_token() {
+            "openid"
+        } else {
+            "profile"
+        };
+        let native: AuthorizeRequest = serde_json::from_value(serde_json::json!({
+            "client_id": request.client().as_str(),
+            "redirect_uri": request.redirect(),
+            "response_type": "code",
+            "scope": scope,
+            "state": "forma-state",
+            "code_challenge": request.challenge().as_str(),
+            "code_challenge_method": "S256",
+        }))
+        .map_err(|_| EngineError::InvalidRequest)?;
+        let identity = Identity {
+            provider_id: "forma-synthetic".into(),
+            external_id: request.subject().subject().into(),
+            email: None,
+            username: None,
+            attributes: HashMap::new(),
+        };
+        let mut store = self.store.lock().await;
+        match handle_authorize(native, identity, &self.config, store.as_mut()).await {
+            AuthorizeOutcome::Redirect(location) => {
+                let url = Url::parse(&location).map_err(|_| EngineError::Failed)?;
+                let code = url
+                    .query_pairs()
+                    .find(|(name, _)| name == "code")
+                    .map(|(_, value)| value.into_owned())
+                    .ok_or(EngineError::InvalidRequest)?;
+                AuthorizationCode::new(code)
+            }
+            _ => Err(EngineError::InvalidRequest),
+        }
+    }
+
+    async fn exchange(&self, exchange: CodeExchange) -> Result<IssuedTokens, EngineError> {
+        let mut native = TokenRequest::new("authorization_code".into());
+        native.code = Some(exchange.code().expose().into());
+        native.client_id = Some(exchange.client().as_str().into());
+        native.redirect_uri = Some(exchange.redirect().into());
+        native.code_verifier = Some(exchange.verifier().expose().into());
+        let mut store = self.store.lock().await;
+        // Every token-endpoint rejection is a grant failure; do not say which.
+        let response = handle_token(native, None, &self.config, store.as_mut(), &self.tokens)
+            .await
+            .map_err(|_| EngineError::InvalidGrant)?;
+        Ok(IssuedTokens::new(response.access_token, response.id_token))
+    }
+}
