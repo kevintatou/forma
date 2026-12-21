@@ -105,3 +105,24 @@ fn unchanged_app_signs_in_and_fails_closed_on_the_double() {
         AppError::Engine(EngineError::Unsupported(Capability::IdToken))
     );
 }
+
+#[test]
+fn nonce_implies_an_id_token_and_validates_input() {
+    use forma::Nonce;
+    assert!(Nonce::new("").is_err());
+    assert!(Nonce::new("has space").is_err());
+    assert!(Nonce::new("x".repeat(257)).is_err());
+    let without = GuardedEngine::new(InMemoryEngine::new(false));
+    let request = AuthorizationRequest::new(
+        ClientId::new("c").unwrap(),
+        "http://127.0.0.1:1/cb",
+        SyntheticIdentity::new("s").unwrap(),
+        challenge_for("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+    )
+    .with_nonce(Nonce::new("n").unwrap());
+    assert!(request.wants_id_token());
+    assert_eq!(
+        block_on(without.authorize(request)).unwrap_err(),
+        EngineError::Unsupported(Capability::IdToken)
+    );
+}

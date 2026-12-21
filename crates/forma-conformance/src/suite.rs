@@ -2,7 +2,7 @@
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use forma::{
-    AuthorizationRequest, Capability, ClientId, CodeExchange, EngineError, GuardedEngine,
+    AuthorizationRequest, Capability, ClientId, CodeExchange, EngineError, GuardedEngine, Nonce,
     PkceChallenge, PkceVerifier, ProtocolEngine, SyntheticIdentity,
 };
 use sha2::{Digest, Sha256};
@@ -54,7 +54,8 @@ pub async fn run<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
     replay(engine).await?;
     redirect_mismatch(engine).await?;
     wrong_client(engine).await?;
-    id_token(engine).await
+    id_token(engine).await?;
+    nonce(engine).await
 }
 
 async fn happy_path<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
@@ -159,4 +160,38 @@ async fn id_token<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
         Some(token) if !token.is_empty() => Ok(()),
         _ => Err("ID token requested and advertised but not issued".into()),
     }
+}
+
+fn nonce_request() -> AuthorizationRequest {
+    request(false).with_nonce(Nonce::new("conformance-nonce").expect("valid nonce"))
+}
+
+/// A nonce implies an ID token: engines without one must refuse it, engines
+/// with one must still issue it. Binding the nonce into the token is checked
+/// by each adapter's own independent verifier, since tokens are opaque here.
+async fn nonce<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
+    if !engine.supports(Capability::IdToken) {
+        return expect_err(
+            engine.authorize(nonce_request()).await,
+            EngineError::Unsupported(Capability::IdToken),
+            "nonce without ID token support must fail closed",
+        );
+    }
+    let code = engine
+        .authorize(nonce_request())
+        .await
+        .map_err(|e| format!("nonce authorize: {e}"))?;
+    let tokens = engine
+        .exchange(CodeExchange::new(
+            client(),
+            REDIRECT,
+            code,
+            verifier(VERIFIER),
+        ))
+        .await
+        .map_err(|e| format!("nonce exchange: {e}"))?;
+    if tokens.id_token().is_none() {
+        return Err("nonce requested but no ID token issued".into());
+    }
+    Ok(())
 }

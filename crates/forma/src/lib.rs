@@ -15,7 +15,7 @@ pub use claims::{
 };
 pub use engine::{
     AuthorizationCode, AuthorizationRequest, Capability, CodeExchange, EngineError, GuardedEngine,
-    IssuedTokens, PkceChallenge, PkceVerifier, ProtocolEngine,
+    IssuedTokens, Nonce, PkceChallenge, PkceVerifier, ProtocolEngine,
 };
 pub use flow::{SyntheticCheck, SyntheticFlow};
 pub use journey::{

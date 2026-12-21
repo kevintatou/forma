@@ -102,3 +102,43 @@ async fn id_token_is_verified_independently_of_the_engine() {
     let other_key = DecodingKey::from_rsa_components(&n2, &e2).unwrap();
     assert!(decode::<Value>(id_token, &other_key, &validation).is_err());
 }
+
+#[tokio::test]
+async fn nonce_is_bound_into_the_id_token_and_absent_otherwise() {
+    use forma::Nonce;
+    let engine = raw().await;
+    let (n, e) = engine.public_jwk().expect("public key");
+    let key = DecodingKey::from_rsa_components(&n, &e).unwrap();
+    let mut validation = Validation::new(Algorithm::RS256);
+    validation.set_issuer(&[ISSUER]);
+    validation.set_audience(&[CLIENT]);
+    validation.leeway = 0;
+
+    for nonce in [Some("client-nonce-123"), None] {
+        let mut request = AuthorizationRequest::new(
+            ClientId::new(CLIENT).unwrap(),
+            REDIRECT,
+            SyntheticIdentity::new("synthetic-demo").unwrap(),
+            challenge_for(VERIFIER),
+        )
+        .with_id_token();
+        if let Some(value) = nonce {
+            request = request.with_nonce(Nonce::new(value).unwrap());
+        }
+        let code = engine.authorize(request).await.expect("authorize");
+        let exchange = CodeExchange::new(
+            ClientId::new(CLIENT).unwrap(),
+            REDIRECT,
+            code,
+            PkceVerifier::new(VERIFIER).unwrap(),
+        );
+        let tokens = engine.exchange(exchange).await.expect("exchange");
+        let claims = decode::<Value>(tokens.id_token().unwrap(), &key, &validation)
+            .unwrap()
+            .claims;
+        match nonce {
+            Some(value) => assert_eq!(claims["nonce"], value),
+            None => assert!(claims.get("nonce").is_none()),
+        }
+    }
+}
