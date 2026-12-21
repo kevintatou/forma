@@ -8,6 +8,7 @@ use forma::{
 use sha2::{Digest, Sha256};
 
 pub const CLIENT: &str = "conformance-client";
+pub const OTHER_CLIENT: &str = "someone-else";
 pub const REDIRECT: &str = "http://127.0.0.1:8080/callback";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
@@ -126,7 +127,7 @@ async fn wrong_client<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
         .authorize(request(false))
         .await
         .map_err(|e| e.to_string())?;
-    let other = ClientId::new("someone-else").expect("valid client id");
+    let other = ClientId::new(OTHER_CLIENT).expect("valid client id");
     let result = engine
         .exchange(CodeExchange::new(other, REDIRECT, code, verifier(VERIFIER)))
         .await;
