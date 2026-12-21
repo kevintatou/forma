@@ -6,5 +6,6 @@
 //! conformance. A real adapter must also pass independent token verification
 //! outside this crate.
 
+pub mod app;
 pub mod double;
 pub mod suite;

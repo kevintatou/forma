@@ -1,0 +1,27 @@
+name: oauth-as adapter experiment
+on:
+  pull_request:
+    paths:
+      - 'experiments/dependencies/oauth-as-adapter/**'
+      - 'crates/forma/**'
+      - 'crates/forma-conformance/**'
+      - '.github/workflows/oauth-as-adapter.yml'
+permissions:
+  contents: read
+concurrency:
+  group: oauth-as-adapter-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  adapter:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: experiments/dependencies/oauth-as-adapter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustc -Vv && cargo -V
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked

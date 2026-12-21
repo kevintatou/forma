@@ -82,3 +82,26 @@ fn pkce_values_reject_malformed_input() {
     assert!(forma::PkceVerifier::new("too-short").is_err());
     assert!(forma::PkceVerifier::new("a".repeat(129)).is_err());
 }
+
+#[test]
+fn unchanged_app_signs_in_and_fails_closed_on_the_double() {
+    use forma_conformance::app::{AppError, sign_in};
+    let with_id = GuardedEngine::new(InMemoryEngine::new(true));
+    assert!(
+        block_on(sign_in(&with_id, true))
+            .unwrap()
+            .id_token()
+            .is_some()
+    );
+    let without = GuardedEngine::new(InMemoryEngine::new(false));
+    assert!(
+        block_on(sign_in(&without, false))
+            .unwrap()
+            .id_token()
+            .is_none()
+    );
+    assert_eq!(
+        block_on(sign_in(&without, true)).unwrap_err(),
+        AppError::Engine(EngineError::Unsupported(Capability::IdToken))
+    );
+}

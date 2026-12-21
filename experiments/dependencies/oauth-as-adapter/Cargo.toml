@@ -1,0 +1,17 @@
+[package]
+name = "forma-adapter-oauth-as"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Experiment: oauth-as behind Forma's ProtocolEngine contract (not an approved production adapter)"
+
+[workspace]
+
+[dependencies]
+forma = { version = "0.1.0", path = "../../../crates/forma" }
+oauth-as = "=1.2.0"
+
+[dev-dependencies]
+forma-conformance = { version = "0.1.0", path = "../../../crates/forma-conformance" }
+tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread"] }
