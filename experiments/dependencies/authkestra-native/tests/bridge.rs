@@ -186,6 +186,55 @@ async fn engine_rejects_wrong_pkce_after_native_authentication() {
     );
 }
 
+#[tokio::test]
+async fn engine_refuses_missing_and_plain_pkce() {
+    let app = app(false);
+    let (config, mut store, _) = engine(&app).await;
+    for (challenge, method) in [
+        (None, None),
+        (Some(CHALLENGE.into()), None),
+        (Some(VERIFIER.into()), Some("plain".into())),
+    ] {
+        let mut req = request();
+        req.code_challenge = challenge;
+        req.code_challenge_method = method;
+        match authorize(&app, req, &config, store.as_mut()).await.unwrap() {
+            AuthorizeOutcome::Redirect(location) => {
+                let url = Url::parse(&location).unwrap();
+                assert!(url.query_pairs().any(|(name, _)| name == "error"));
+                assert!(!url.query_pairs().any(|(name, _)| name == "code"));
+            }
+            AuthorizeOutcome::DirectError(_) => {}
+            _ => panic!("unexpected outcome for invalid PKCE request"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn engine_refuses_missing_verifier_and_expired_code() {
+    let app = app(false);
+    let (mut config, mut store, tokens) = engine(&app).await;
+    let issued = code(&app, &config, store.as_mut()).await;
+    let mut req = TokenRequest::new("authorization_code".into());
+    req.code = Some(issued);
+    req.client_id = Some(CLIENT.into());
+    req.redirect_uri = Some(REDIRECT.into());
+    assert!(
+        handle_token(req, None, &config, store.as_mut(), &tokens)
+            .await
+            .is_err()
+    );
+
+    config.authorization_code_ttl_secs = 1;
+    let expired = code(&app, &config, store.as_mut()).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(
+        exchange(&expired, VERIFIER, &config, store.as_mut(), &tokens)
+            .await
+            .is_none()
+    );
+}
+
 struct CountingProvider(Arc<AtomicUsize>);
 
 impl SyntheticGrantEnrichment for CountingProvider {

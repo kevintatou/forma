@@ -27,6 +27,7 @@ use url::Url;
 /// An in-memory Authkestra OP with explicitly registered public clients.
 pub struct AuthkestraEngine {
     config: OpConfig,
+    registered_redirects: HashMap<String, String>,
     store: Mutex<Box<dyn OpStore>>,
     tokens: TokenManager,
 }
@@ -40,7 +41,14 @@ impl AuthkestraEngine {
         clients: &[(&str, &str)],
     ) -> Result<Self, EngineError> {
         let registrations = MemoryStore::<ClientRegistration>::new();
+        let mut registered_redirects = HashMap::new();
         for (id, redirect) in clients {
+            if registered_redirects
+                .insert((*id).into(), (*redirect).into())
+                .is_some()
+            {
+                return Err(EngineError::InvalidRequest);
+            }
             #[allow(deprecated)]
             let registration = ClientRegistration {
                 client_id: (*id).into(),
@@ -83,6 +91,7 @@ impl AuthkestraEngine {
         .map_err(|_| EngineError::Failed)?;
         Ok(Self {
             config,
+            registered_redirects,
             store: Mutex::new(Box::new(store)),
             tokens,
         })
@@ -108,6 +117,15 @@ impl ProtocolEngine for AuthkestraEngine {
         &self,
         request: AuthorizationRequest,
     ) -> Result<AuthorizationCode, EngineError> {
+        // Forma's local preview requires exact registration matches, even for
+        // loopback port changes that engines may allow under RFC 8252.
+        if !self
+            .registered_redirects
+            .get(request.client().as_str())
+            .is_some_and(|redirect| redirect.as_str() == request.redirect())
+        {
+            return Err(EngineError::InvalidRequest);
+        }
         let scope = if request.wants_id_token() {
             "openid"
         } else {
