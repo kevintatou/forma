@@ -280,6 +280,8 @@ async fn discovery<A: SyntheticAuthentication>(
     let host = host.lock().await;
     let mut metadata = OidcDiscovery::from_config(&host.config);
     metadata.userinfo_endpoint = None;
+    // This local host registers public clients only; do not advertise other methods.
+    metadata.token_endpoint_auth_methods_supported = vec!["none".into()];
     Json(metadata)
 }
 
