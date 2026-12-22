@@ -52,6 +52,7 @@ pub async fn run<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
     happy_path(engine).await?;
     wrong_verifier(engine).await?;
     replay(engine).await?;
+    unknown_code(engine).await?;
     redirect_mismatch(engine).await?;
     wrong_client(engine).await?;
     id_token(engine).await?;
@@ -108,6 +109,17 @@ async fn replay<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
         engine.exchange(again).await,
         EngineError::InvalidGrant,
         "code replay",
+    )
+}
+
+async fn unknown_code<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
+    let code = forma::AuthorizationCode::new("not-issued-by-this-engine")
+        .expect("valid opaque code syntax");
+    let exchange = CodeExchange::new(client(), REDIRECT, code, verifier(VERIFIER));
+    expect_err(
+        engine.exchange(exchange).await,
+        EngineError::InvalidGrant,
+        "unknown code",
     )
 }
 
