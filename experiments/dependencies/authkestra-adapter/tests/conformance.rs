@@ -1,6 +1,6 @@
 use forma::{
-    AuthorizationRequest, Capability, ClientId, CodeExchange, GuardedEngine, PkceVerifier,
-    ProtocolEngine, SyntheticIdentity,
+    AuthorizationRequest, Capability, ClientId, CodeExchange, EngineError, GuardedEngine,
+    PkceVerifier, ProtocolEngine, SyntheticIdentity,
 };
 use forma_adapter_authkestra::AuthkestraEngine;
 use forma_conformance::{
@@ -141,4 +141,26 @@ async fn nonce_is_bound_into_the_id_token_and_absent_otherwise() {
             None => assert!(claims.get("nonce").is_none()),
         }
     }
+}
+
+#[tokio::test]
+async fn adapter_enforces_exact_redirect_and_registered_client() {
+    let engine = GuardedEngine::new(raw().await);
+    for (client, redirect) in [
+        (CLIENT, "http://127.0.0.1:8082/callback"),
+        (CLIENT, "http://127.0.0.1:8080/other"),
+        ("not-registered", REDIRECT),
+    ] {
+        let request = AuthorizationRequest::new(
+            ClientId::new(client).unwrap(),
+            redirect,
+            SyntheticIdentity::new("synthetic-demo").unwrap(),
+            challenge_for(VERIFIER),
+        );
+        assert_eq!(
+            engine.authorize(request).await.unwrap_err(),
+            EngineError::InvalidRequest
+        );
+    }
+    assert!(sign_in(&engine, true).await.is_ok());
 }
