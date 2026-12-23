@@ -1,4 +1,4 @@
-use crate::preview_inspector::{FlowKind, FlowPhase, FlowResult};
+use crate::preview_inspector::{FlowKind, FlowLabel, FlowPhase, FlowResult};
 use crate::{LocalError, SyntheticAuthentication, SyntheticContext, SyntheticIdentity};
 use std::{future::Future, time::Instant};
 
@@ -18,6 +18,7 @@ pub trait SyntheticCheck: Send + Sync {
 pub struct SyntheticFlow<A> {
     authentication: A,
     plan: Vec<FlowKind>,
+    labels: Vec<Option<FlowLabel>>,
 }
 
 impl<A: SyntheticAuthentication> SyntheticFlow<A> {
@@ -25,13 +26,24 @@ impl<A: SyntheticAuthentication> SyntheticFlow<A> {
         Self {
             authentication,
             plan: vec![FlowKind::Login],
+            labels: vec![None],
         }
+    }
+
+    /// Optional display label for the immediately preceding component.
+    /// Use a static code-level name, never personal data or secrets.
+    pub fn named(mut self, name: &'static str) -> Result<Self, LocalError> {
+        let name = FlowLabel::new(name).ok_or(LocalError::InvalidFlowLabel)?;
+        *self.labels.last_mut().expect("flow always has login stage") = Some(name);
+        Ok(self)
     }
 
     /// Append a required check. It cannot run until all preceding steps succeed.
     #[must_use]
     pub fn then<C: SyntheticCheck>(self, check: C) -> SyntheticFlow<impl SyntheticAuthentication> {
         let mut plan = self.plan.clone();
+        let mut labels = self.labels.clone();
+        labels.push(None);
         plan.push(FlowKind::Required);
         let stage = plan.len();
         SyntheticFlow {
@@ -41,6 +53,7 @@ impl<A: SyntheticAuthentication> SyntheticFlow<A> {
                 stage,
             },
             plan,
+            labels,
         }
     }
 
@@ -52,6 +65,8 @@ impl<A: SyntheticAuthentication> SyntheticFlow<A> {
         C: SyntheticCheck,
     {
         let mut plan = self.plan.clone();
+        let mut labels = self.labels.clone();
+        labels.push(None);
         plan.push(FlowKind::Conditional);
         let stage = plan.len();
         SyntheticFlow {
@@ -62,6 +77,7 @@ impl<A: SyntheticAuthentication> SyntheticFlow<A> {
                 stage,
             },
             plan,
+            labels,
         }
     }
 }
@@ -77,6 +93,9 @@ fn result<T>(value: &Result<T, LocalError>) -> FlowResult {
 impl<A: SyntheticAuthentication> SyntheticAuthentication for SyntheticFlow<A> {
     fn preview_flow(&self) -> Option<&[FlowKind]> {
         Some(&self.plan)
+    }
+    fn preview_labels(&self) -> Option<&[Option<FlowLabel>]> {
+        Some(&self.labels)
     }
     async fn authenticate(
         &self,

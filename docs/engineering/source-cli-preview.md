@@ -57,7 +57,12 @@ marked Not observed. Expand an observed node for its event order, operation ID,
 outcome and elapsed time. Switch to Trace for the detailed event list. The developer-composed direct flow derives its stage graph from
 SyntheticFlow::new, then and then_if, not from an independently maintained
 diagram. The bridge records stage kind, ordinal, decision/outcome and duration
-only (no component names or runtime values). Stage metadata is bounded to 32
+and optional developer-authored static labels, never runtime identity values. Use
+`.named("Verify synthetic subject")?` immediately after a component to label it.
+Labels must have 1–40 ASCII letters, digits, spaces, hyphens or underscores,
+include a letter and have no surrounding whitespace. Never put secrets or personal
+data in labels. Older unlabeled traces retain generic names. Each run is capped
+at 256 records and 32 KiB. Stage metadata is bounded to 32
 stages per observed operation; larger or opaque custom flows retain only the
 aggregate authentication event. Nested opaque components are not introspected.
 The mock-provider fixture still uses its fixed graph. Unlinked operations stay

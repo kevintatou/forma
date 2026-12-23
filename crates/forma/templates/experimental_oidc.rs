@@ -75,9 +75,10 @@ fn separates_claims_and_requires_profile() {
 }
 
 fn application(address: std::net::SocketAddr) -> Result<LocalApplication<impl SyntheticAuthentication>, Box<dyn std::error::Error>> {
-    let flow = SyntheticFlow::new(Login)
-        .then(SyntheticSubjectCheck)
-        .then_if(|_, _| Ok(REQUIRE_ADDITIONAL_CHECK), SyntheticSubjectCheck);
+    let flow = SyntheticFlow::new(Login).named("Synthetic login")?
+        .then(SyntheticSubjectCheck).named("Verify synthetic subject")?
+        .then_if(|_, _| Ok(REQUIRE_ADDITIONAL_CHECK), SyntheticSubjectCheck)
+        .named("Additional synthetic check")?;
     let mut app = LocalApplication::new(flow);
     app.register(
         LocalClient::new(
