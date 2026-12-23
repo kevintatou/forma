@@ -294,7 +294,17 @@ pub(crate) async fn authorize<A: SyntheticAuthentication>(
     let started = Instant::now();
     let result = async {
         let id = ClientId::new(req.client_id.clone())?;
-        app.authenticate_synthetic(&id, &req.redirect_uri).await
+        let observed = OBSERVED_OPERATION
+            .try_with(|(trace, operation)| (trace.clone(), *operation))
+            .ok();
+        app.authenticate_synthetic_observed(
+            &id,
+            &req.redirect_uri,
+            observed
+                .as_ref()
+                .map(|(trace, operation)| (trace, *operation)),
+        )
+        .await
     }
     .await;
     record(

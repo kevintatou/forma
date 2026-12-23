@@ -11,6 +11,64 @@ use std::{
 const MAX_EVENTS: usize = 256;
 const MAX_FILE_BYTES: u64 = 32_768;
 
+const MAX_FLOW_STAGES: usize = 32;
+
+/// Structural metadata only: no user or runtime identifiers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FlowKind {
+    Login,
+    Required,
+    Conditional,
+}
+
+impl FlowKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Login => "login",
+            Self::Required => "required",
+            Self::Conditional => "conditional",
+        }
+    }
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "login" => Some(Self::Login),
+            "required" => Some(Self::Required),
+            "conditional" => Some(Self::Conditional),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FlowPhase {
+    Decision,
+    Run,
+}
+impl FlowPhase {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Decision => "decision",
+            Self::Run => "run",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FlowResult {
+    Accepted,
+    Rejected,
+    Skipped,
+}
+impl FlowResult {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Rejected => "rejected",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum PreviewStep {
     Authentication,
@@ -131,6 +189,53 @@ impl PreviewTrace {
         id
     }
 
+    fn append_record(&self, line: &str) -> bool {
+        let Ok(mut state) = self.0.lock() else {
+            return false;
+        };
+        if state.events >= MAX_EVENTS {
+            return false;
+        }
+        if state.file.write_all(line.as_bytes()).is_err() {
+            state.events = MAX_EVENTS;
+            false
+        } else {
+            state.events += 1;
+            true
+        }
+    }
+
+    pub(crate) fn record_plan(&self, operation: u64, plan: &[FlowKind]) -> bool {
+        if operation == 0 || !valid_plan(plan) {
+            return false;
+        }
+        let kinds = plan
+            .iter()
+            .map(|kind| kind.label())
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.append_record(&format!("flow {operation} {kinds}\n"))
+    }
+
+    pub(crate) fn record_component(
+        &self,
+        operation: u64,
+        stage: usize,
+        phase: FlowPhase,
+        result: FlowResult,
+        elapsed: Duration,
+    ) {
+        if operation == 0 || !(1..=MAX_FLOW_STAGES).contains(&stage) {
+            return;
+        }
+        self.append_record(&format!(
+            "component {operation} {stage} {} {} {}\n",
+            phase.label(),
+            result.label(),
+            elapsed.as_millis().min(u128::from(u64::MAX))
+        ));
+    }
+
     /// Record a proven association between completed authorization and exchange operations.
     /// The caller must have verified the successful code exchange; no code enters this sink.
     pub fn link_successful_exchange(&self, authorization: u64, exchange: u64) {
@@ -194,13 +299,34 @@ fn valid_name(name: &str) -> bool {
 struct Event {
     operation: u64,
     journey: Option<u64>,
+    component: Option<(usize, FlowPhase)>,
     step: &'static str,
     outcome: &'static str,
     millis: u64,
 }
 
-fn parse(data: &str) -> io::Result<Vec<Event>> {
+#[derive(Default)]
+struct Snapshot {
+    events: Vec<Event>,
+    plans: std::collections::BTreeMap<u64, Vec<FlowKind>>,
+}
+impl std::ops::Deref for Snapshot {
+    type Target = [Event];
+    fn deref(&self) -> &Self::Target {
+        &self.events
+    }
+}
+
+fn valid_plan(plan: &[FlowKind]) -> bool {
+    !plan.is_empty()
+        && plan.len() <= MAX_FLOW_STAGES
+        && plan[0] == FlowKind::Login
+        && !plan[1..].contains(&FlowKind::Login)
+}
+
+fn parse(data: &str) -> io::Result<Snapshot> {
     let mut events: Vec<Event> = Vec::new();
+    let mut plans = std::collections::BTreeMap::<u64, Vec<FlowKind>>::new();
     let mut count = 0;
     for line in data.split_inclusive('\n') {
         // A live writer may not have finished its final record yet.
@@ -211,6 +337,81 @@ fn parse(data: &str) -> io::Result<Vec<Event>> {
         count += 1;
         if count > MAX_EVENTS {
             return Err(io::Error::other("invalid preview trace bounds"));
+        }
+        if let ["flow", id, kinds @ ..] = fields.as_slice() {
+            let id = id.parse::<u64>().map_err(io::Error::other)?;
+            let plan = kinds
+                .iter()
+                .map(|kind| FlowKind::parse(kind))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| io::Error::other("invalid preview flow plan"))?;
+            if id == 0
+                || !valid_plan(&plan)
+                || plans.contains_key(&id)
+                || events.iter().any(|e| e.operation == id)
+            {
+                return Err(io::Error::other("invalid preview flow plan"));
+            }
+            plans.insert(id, plan);
+            continue;
+        }
+        if let ["component", id, stage, phase, outcome, millis] = fields.as_slice() {
+            let id = id.parse::<u64>().map_err(io::Error::other)?;
+            let stage = stage.parse::<usize>().map_err(io::Error::other)?;
+            let millis = millis.parse::<u64>().map_err(io::Error::other)?;
+            let phase = match *phase {
+                "decision" => FlowPhase::Decision,
+                "run" => FlowPhase::Run,
+                _ => return Err(io::Error::other("invalid preview component phase")),
+            };
+            let outcome = match *outcome {
+                "accepted" => "accepted",
+                "rejected" => "rejected",
+                "skipped" if phase == FlowPhase::Decision => "skipped",
+                _ => return Err(io::Error::other("invalid preview component result")),
+            };
+            let plan = plans
+                .get(&id)
+                .ok_or_else(|| io::Error::other("missing preview flow plan"))?;
+            let previous = events.iter().rev().find(|e| e.operation == id);
+            let (expected, expected_phase) = match previous {
+                None => (1, FlowPhase::Run),
+                Some(e) if e.outcome != "rejected" && e.journey.is_none() => {
+                    let (prior, phase) = e
+                        .component
+                        .ok_or_else(|| io::Error::other("invalid preview component order"))?;
+                    if phase == FlowPhase::Decision && e.outcome == "accepted" {
+                        (prior, FlowPhase::Run)
+                    } else {
+                        let next = prior + 1;
+                        let phase = if plan.get(prior) == Some(&FlowKind::Conditional) {
+                            FlowPhase::Decision
+                        } else {
+                            FlowPhase::Run
+                        };
+                        (next, phase)
+                    }
+                }
+                _ => return Err(io::Error::other("invalid preview component order")),
+            };
+            if stage != expected || phase != expected_phase || stage > plan.len() {
+                return Err(io::Error::other("invalid preview component order"));
+            }
+            let step = match (plan[stage - 1], phase) {
+                (FlowKind::Login, _) => "flow login",
+                (FlowKind::Required, _) => "required check",
+                (FlowKind::Conditional, FlowPhase::Decision) => "conditional decision",
+                (FlowKind::Conditional, FlowPhase::Run) => "conditional check",
+            };
+            events.push(Event {
+                operation: id,
+                journey: None,
+                component: Some((stage, phase)),
+                step,
+                outcome,
+                millis,
+            });
+            continue;
         }
         if let ["link", authorization, exchange] = fields.as_slice() {
             let authorization = authorization.parse::<u64>().map_err(io::Error::other)?;
@@ -277,15 +478,33 @@ fn parse(data: &str) -> io::Result<Vec<Event>> {
         {
             return Err(io::Error::other("invalid preview trace bounds"));
         }
+        if step == "authentication"
+            && let Some(plan) = plans.get(&id)
+        {
+            let previous = events.iter().rev().find(|e| e.operation == id);
+            let valid = match (outcome, previous) {
+                ("accepted", Some(e)) => e.component.is_some_and(|(stage, phase)| {
+                    stage == plan.len()
+                        && ((phase == FlowPhase::Run && e.outcome == "accepted")
+                            || (phase == FlowPhase::Decision && e.outcome == "skipped"))
+                }),
+                ("rejected", Some(e)) => e.component.is_some() && e.outcome == "rejected",
+                _ => false,
+            };
+            if !valid {
+                return Err(io::Error::other("invalid preview aggregate flow result"));
+            }
+        }
         events.push(Event {
             operation: id,
             journey: None,
+            component: None,
             step,
             outcome,
             millis,
         });
     }
-    Ok(events)
+    Ok(Snapshot { events, plans })
 }
 
 fn render(events: &[Event]) -> String {
@@ -293,9 +512,14 @@ fn render(events: &[Event]) -> String {
         "Observed local operations and verified login links (not a complete journey graph)\n",
     );
     for event in events {
+        let label = if let Some((stage, _)) = event.component {
+            format!("component {stage}: {}", event.step)
+        } else {
+            event.step.to_string()
+        };
         output.push_str(&format!(
-            "operation {}: {} — {} ({} ms)\n",
-            event.operation, event.step, event.outcome, event.millis
+            "operation {}: {label} — {} ({} ms)\n",
+            event.operation, event.outcome, event.millis
         ));
     }
     let links: std::collections::BTreeSet<_> = events
@@ -315,7 +539,7 @@ fn render(events: &[Event]) -> String {
     output
 }
 
-fn read_events(project: &Path) -> io::Result<Vec<Event>> {
+fn read_events(project: &Path) -> io::Result<Snapshot> {
     let directory = directory(project);
     if !directory.exists() {
         return Err(io::Error::other("start forma dev first"));
@@ -394,13 +618,18 @@ fn flow_node(
 
 /// A graph of the known synthetic fixture, decorated only with observed
 /// events. It is not a reconstruction of arbitrary developer flow code.
-fn flow_diagram(html: &mut String, entries: &ObservedEvents<'_>, external: bool) {
+fn flow_diagram(
+    html: &mut String,
+    entries: &ObservedEvents<'_>,
+    external: bool,
+    plan: Option<&[FlowKind]>,
+) {
     const ARROW: &str = "<div class=\"flow-arrow\" aria-hidden=\"true\"></div>";
     let direct = entries
         .iter()
         .any(|(_, event)| event.step == "authentication");
     html.push_str("<div class=\"flow-map\">");
-    if !external && !direct {
+    if !external && !direct && plan.is_none() {
         // Unlinked requests have no trustworthy graph predecessor.
         for (position, (_, event)) in entries.iter().enumerate() {
             if position != 0 {
@@ -437,6 +666,89 @@ fn flow_diagram(html: &mut String, entries: &ObservedEvents<'_>, external: bool)
             Some("waiting"),
         );
         html.push_str(ARROW);
+    }
+    if !external && let Some(plan) = plan {
+        html.push_str("<div class=\"component-heading\">Developer-composed authentication</div>");
+        for (index, kind) in plan.iter().enumerate() {
+            let stage = index + 1;
+            let evidence: Vec<_> = entries
+                .iter()
+                .copied()
+                .filter(|(_, event)| event.component.is_some_and(|(id, _)| id == stage))
+                .collect();
+            let key = format!("component-{stage}");
+            match kind {
+                FlowKind::Login => flow_node(
+                    html,
+                    &evidence,
+                    &key,
+                    "1 · Login component",
+                    "flow login",
+                    None,
+                ),
+                FlowKind::Required => flow_node(
+                    html,
+                    &evidence,
+                    &key,
+                    &format!("{stage} · Required check"),
+                    "required check",
+                    None,
+                ),
+                FlowKind::Conditional => {
+                    flow_node(
+                        html,
+                        &evidence,
+                        &key,
+                        &format!("{stage} · Conditional decision"),
+                        "conditional decision",
+                        None,
+                    );
+                    let taken = evidence
+                        .iter()
+                        .any(|(_, e)| e.step == "conditional decision" && e.outcome == "accepted");
+                    let skipped = evidence
+                        .iter()
+                        .any(|(_, e)| e.step == "conditional decision" && e.outcome == "skipped");
+                    html.push_str(if taken {
+                        "<div class=\"flow-split conditional-split continued\"><i></i><i></i></div>"
+                    } else if skipped {
+                        "<div class=\"flow-split conditional-split skipped\"><i></i><i></i></div>"
+                    } else {
+                        "<div class=\"flow-split conditional-split\"><i></i><i></i></div>"
+                    });
+                    html.push_str("<div class=\"lanes conditional-lanes\"><section class=\"lane\"><h4>Required</h4>");
+                    flow_node(
+                        html,
+                        &evidence,
+                        &format!("{key}-run"),
+                        "Execute check",
+                        "conditional check",
+                        None,
+                    );
+                    html.push_str("</section><section class=\"lane\"><h4>Not required</h4>");
+                    flow_node(
+                        html,
+                        &evidence,
+                        &format!("{key}-skip"),
+                        "Skip check",
+                        "conditional decision",
+                        Some("skipped"),
+                    );
+                    html.push_str("</section></div>");
+                    let passed = evidence
+                        .iter()
+                        .any(|(_, e)| e.step == "conditional check" && e.outcome == "accepted");
+                    html.push_str(if passed {
+                        "<div class=\"flow-split rejoin continued\"><i></i><i></i></div>"
+                    } else if skipped {
+                        "<div class=\"flow-split rejoin skipped\"><i></i><i></i></div>"
+                    } else {
+                        "<div class=\"flow-split rejoin\"><i></i><i></i></div>"
+                    });
+                }
+            }
+            html.push_str(ARROW);
+        }
     }
     html.push_str(if external {
         "<div class=\"decision\"><span>Provider decision</span><small>Modeled fixture branch</small></div>"
@@ -562,7 +874,7 @@ fn flow_diagram(html: &mut String, entries: &ObservedEvents<'_>, external: bool)
     );
 }
 
-fn render_ui(events: &[Event]) -> String {
+fn render_ui(events: &Snapshot) -> String {
     use std::{collections::BTreeMap, fmt::Write as _};
     let mut html = String::from(include_str!("preview_inspector_header.html"));
     let mut operations = BTreeMap::<(u64, bool), Vec<(usize, &Event)>>::new();
@@ -581,6 +893,11 @@ fn render_ui(events: &[Event]) -> String {
     html.push_str("<input class=\"view-switch\" type=\"radio\" name=\"view\" id=\"view-flow\" checked><input class=\"view-switch\" type=\"radio\" name=\"view\" id=\"view-trace\"><nav class=\"view-tabs\" aria-label=\"Inspector view\"><label for=\"view-flow\">Flow</label><label for=\"view-trace\">Trace</label></nav><section class=\"flow-view\" aria-label=\"Flow view\"><div class=\"view-heading\"><h2>Authentication flow</h2><span class=\"legend\"><i></i> Observed <i class=\"ghost-marker\"></i> Not observed</span></div>");
     if operations.is_empty() {
         html.push_str("<p class=\"empty\">No completed events recorded yet. Run a login, then create a new snapshot.</p>");
+    }
+    for id in events.plans.keys() {
+        if !operations.keys().any(|(op, _)| op == id) {
+            operations.entry((*id, false)).or_default();
+        }
     }
     // Render graphs from the same validated operation grouping as the trace.
     for (&(id, linked), entries) in &operations {
@@ -606,7 +923,12 @@ fn render_ui(events: &[Event]) -> String {
             "Unlinked"
         };
         write!(html, "<section class=\"graph-card\" aria-label=\"Flow {label}\"><header><h3>{label}</h3><span>{status}</span></header>").expect("write to string");
-        flow_diagram(&mut html, entries, external);
+        flow_diagram(
+            &mut html,
+            entries,
+            external,
+            events.plans.get(&id).map(Vec::as_slice),
+        );
         html.push_str("</section>");
     }
     html.push_str("</section><section class=\"trace-view\" aria-label=\"Trace view\"><h2>Observed journeys and operations</h2>");
@@ -641,7 +963,7 @@ fn render_ui(events: &[Event]) -> String {
         for (index, event) in entries {
             // All interpolated values are numbers or closed-schema static labels.
             write!(html, "<li><details><summary><span class=\"dot {}\" aria-hidden=\"true\"></span><span class=\"step\">{}</span><span class=\"outcome {}\">{}</span><span class=\"duration\">{} ms</span></summary><dl><div><dt>Recorded event</dt><dd>{index}</dd></div><div><dt>Operation</dt><dd>{}</dd></div><div><dt>Outcome</dt><dd>{}</dd></div><div><dt>Elapsed</dt><dd>{} ms</dd></div></dl></details></li>",
-                event.outcome, event.step, event.outcome, event.outcome, event.millis, event.operation, event.outcome, event.millis).expect("write to string");
+                event.outcome, if let Some((stage, _)) = event.component { format!("Component {stage}: {}", event.step) } else { event.step.to_string() }, event.outcome, event.outcome, event.millis, event.operation, event.outcome, event.millis).expect("write to string");
         }
         html.push_str("</ol></section>");
     }
@@ -764,7 +1086,7 @@ mod tests {
         assert!(html.contains("<dd>3</dd>"));
         assert!(html.contains("default-src 'none'"));
         assert!(!html.contains("<script"));
-        assert!(render_ui(&[]).contains("No completed events"));
+        assert!(render_ui(&Snapshot::default()).contains("No completed events"));
     }
 
     #[test]
@@ -835,6 +1157,28 @@ mod tests {
         let direct = render_ui(&parse("1 authentication rejected 0\n").unwrap());
         assert!(direct.contains("data-node=\"direct-denied\" data-observed=\"true\""));
         assert!(direct.contains("data-node=\"direct-accepted\" data-observed=\"false\""));
+    }
+
+    #[test]
+    fn composed_flow_graph_validates_stage_order_and_skipped_branch() {
+        let raw = "flow 1 login required conditional required\ncomponent 1 1 run accepted 0\ncomponent 1 2 run accepted 1\ncomponent 1 3 decision skipped 0\ncomponent 1 4 run rejected 0\n1 authentication rejected 0\n";
+        let snapshot = parse(raw).unwrap();
+        let html = render_ui(&snapshot);
+        assert!(html.contains("data-node=\"component-2\" data-observed=\"true\""));
+        assert!(html.contains("data-node=\"component-3-skip\" data-observed=\"true\""));
+        assert!(html.contains("data-node=\"component-3-run\" data-observed=\"false\""));
+        assert!(html.contains("4 · Required check"));
+        assert!(html.contains("data-node=\"exchange\" data-observed=\"false\""));
+        for malformed in [
+            "flow 1 required login\n",
+            "flow 1 login UNKNOWN\n",
+            "component 1 1 run accepted 0\n",
+            "flow 1 login required\ncomponent 1 2 run accepted 0\n",
+            "flow 1 login conditional\ncomponent 1 1 run accepted 0\ncomponent 1 2 run accepted 1\n",
+            "flow 1 login conditional\ncomponent 1 1 run accepted 0\n1 authentication accepted 0\n",
+        ] {
+            assert!(parse(malformed).is_err());
+        }
     }
 
     #[test]
