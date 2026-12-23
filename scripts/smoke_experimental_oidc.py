@@ -187,6 +187,22 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                                 'class="outcome cancelled">cancelled' not in view or
                                 'class="step">external provider poll' not in view):
                     raise RuntimeError("Visual Inspector missed waiting, resumption or cancellation")
+                if ('id="view-flow" checked' not in view or
+                        'aria-label="Trace view"' not in view or
+                        'class="flow-split continued' not in view or
+                        'data-node="exchange" data-observed="true"' not in view or
+                        'data-node="unlinked-event" data-observed="true"' not in view):
+                    raise RuntimeError("Visual Inspector did not render the flow as the default")
+                if resumed:
+                    if ('data-node="provider-approved" data-observed="true"' not in view or
+                            'data-node="provider-denied" data-observed="false"' not in view or
+                            'data-node="provider-cancelled" data-observed="true"' not in view or
+                            'data-node="provider-expired" data-observed="false"' not in view):
+                        raise RuntimeError("Flow graph misrepresented observed and unobserved mock branches")
+                elif ('data-node="direct-accepted" data-observed="true"' not in view or
+                      'data-node="direct-denied" data-observed="false"' not in view):
+                    raise RuntimeError("Flow graph misrepresented direct login branches")
+                print("Flow Inspector: modeled branch and actual execution paths rendered; Trace remains available.")
                 print("Visual Inspector: browser rendered the verified journey and independent replay rejection.")
                 print("Inspector: observed operations, pre-sign decision and replay denial verified; fixed-schema storage only.")
                 print(f"Verified signed tier {expected_tier}: startup {startup:.1f}s; browser login {warm:.1f}s")
