@@ -5,7 +5,7 @@ Approved direction: develop incrementally alongside remaining workshops. Specifi
 ## Priority specification set (12)
 01 Constitution; 02 Application model; 03 Configuration; 04 Architecture boundaries; 05 Client registry; 06 Authentication flows; 07 Token issuance & enrichment; 08 Authorization & policies; 09 Extension contracts; 17 CLI; 19 Testing & simulation; 20 Inspector.
 
-Six of twelve approved as of Workshop 06. Remaining workshops can continue after the prototype backlog starts. Requirement count is not a release gate.
+All twelve priority workshops approved after the 2026-12-23 decisions. Capability requirements are architecture targets; the bounded local preview remains the immediate milestone. Requirement count is not a release gate.
 
 ## Milestones (proposed)
 - v0.0.1 walking skeleton: local synthetic identity, one registered client, authorization code with PKCE and verifiable token, repeatable test. Local-only; no real users or production secrets.
@@ -27,7 +27,7 @@ The adopted [developer preview plan](developer-preview.md) is the immediate loca
 Rust-only first preview; Java prioritized as second SDK for actual identity business components, not just management clients. Shared Rust runtime; portable component semantics now, transport and isolation later. Additional languages demand-driven. Advanced alpha cross-language prototype and beta Java target are planning milestones, not guaranteed availability. No Java work blocks initial preview. Requirements FOR-01-015, FOR-02-016, FOR-04-009, FOR-06-013.
 
 ## Engineering workshop status
-EW01–05 agreed in principle; EW03–05 documented for PR review. Six of twelve alpha product workshops approved; 07 in progress. Start isolated dependency experiments after engineering review. [Execution order](engineering/preview-execution-order.md).
+EW01–05 agreed in principle; EW03–05 documented for PR review. Twelve of twelve alpha product workshops approved (specification only). Start isolated dependency experiments after engineering review. [Execution order](engineering/preview-execution-order.md).
 
 ## Post-alpha and beta: complete identity application kit
 
