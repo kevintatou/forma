@@ -25,3 +25,7 @@ Rust-only preview is explicit. Design portable component semantics without addin
 
 ## Voice workshop decisions
 Require developer-defined synthetic authentication component from day one, authorization code with S256 PKCE and independent token verification in CI. Rust only. See ADR 0005 and [execution order](engineering/preview-execution-order.md). No runtime implementation claimed.
+
+## Implementation queue after priority workshop approval
+
+P1: #13 (verified local browser OIDC), #10/#30/#56 (engine qualification and boundary), #4 (walking skeleton). P2: #85 (token claims), #86 (native authorization), #87 (typed extensions), #88 (CLI), #89 (testing), #90 (Inspector). #14 continues as a nonblocking durability experiment. The six new issues carry both the preview subset and explicitly staged full requirements; full-scope work is not required for the local preview. The #7 release gates remain authoritative, including actual cold build and time-to-first-sign-in measurements. Do not select a candidate engine solely from green experimental checks.
