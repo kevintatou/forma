@@ -12,6 +12,7 @@ pub enum LocalError {
     InvalidSubject,
     AuthenticationDenied,
     InvalidClaimName,
+    InvalidFlowLabel,
     ProtectedClaim,
     DuplicateClaim,
     EnrichmentDenied,
@@ -28,6 +29,7 @@ impl fmt::Display for LocalError {
             Self::InvalidSubject => "invalid synthetic subject",
             Self::AuthenticationDenied => "synthetic authentication denied",
             Self::InvalidClaimName => "invalid custom claim name",
+            Self::InvalidFlowLabel => "invalid static flow label (1–40 ASCII letters, digits, spaces, hyphens or underscores)",
             Self::ProtectedClaim => "claim name is owned by the protocol",
             Self::DuplicateClaim => "custom claim already exists for the target",
             Self::EnrichmentDenied => "synthetic claim enrichment denied",
@@ -212,6 +214,10 @@ pub trait SyntheticAuthentication: Send + Sync {
     fn preview_flow(&self) -> Option<&[crate::preview_inspector::FlowKind]> {
         None
     }
+    #[doc(hidden)]
+    fn preview_labels(&self) -> Option<&[Option<crate::preview_inspector::FlowLabel>]> {
+        None
+    }
     fn authenticate(
         &self,
         context: SyntheticContext<'_>,
@@ -274,9 +280,9 @@ impl<A: SyntheticAuthentication> LocalApplication<A> {
             return Err(LocalError::RedirectMismatch);
         }
         let observation = observation.filter(|(trace, operation)| {
-            self.authentication
-                .preview_flow()
-                .is_some_and(|plan| trace.record_plan(*operation, plan))
+            self.authentication.preview_flow().is_some_and(|plan| {
+                trace.record_plan(*operation, plan, self.authentication.preview_labels())
+            })
         });
         self.authentication
             .authenticate(SyntheticContext {

@@ -173,7 +173,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                 if not files:
                     raise RuntimeError("Missing observed Inspector trace")
                 raw = files[-1].read_text()
-                if any(not re.fullmatch(r"(?:[0-9]+ (authentication|external_provider_start|external_provider_poll|journey_cancel|journey_expire|authorization_redirect|pre_sign_enrichment|token_exchange) (accepted|rejected|returned|waiting|cancelled|expired) [0-9]+|link [0-9]+ [0-9]+|flow [0-9]+ login(?: (?:required|conditional))*|component [0-9]+ [0-9]+ (?:run|decision) (?:accepted|rejected|skipped) [0-9]+)", line) for line in raw.splitlines()):
+                if any(not re.fullmatch(r"(?:[0-9]+ (authentication|external_provider_start|external_provider_poll|journey_cancel|journey_expire|authorization_redirect|pre_sign_enrichment|token_exchange) (accepted|rejected|returned|waiting|cancelled|expired) [0-9]+|link [0-9]+ [0-9]+|flow [0-9]+ login(?::[A-Za-z0-9_~-]{1,40})?(?: (?:required|conditional)(?::[A-Za-z0-9_~-]{1,40})?)*|component [0-9]+ [0-9]+ (?:run|decision) (?:accepted|rejected|skipped) [0-9]+)", line) for line in raw.splitlines()):
                     raise RuntimeError("Unexpected data in Inspector storage")
                 if files[-1].stat().st_mode & 0o077:
                     raise RuntimeError("Inspector file is not private")
@@ -221,6 +221,10 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                             f'data-node="component-3-run" data-observed="{actual}"' not in view or
                             f'data-node="component-3-skip" data-observed="{contrary}"' not in view):
                         raise RuntimeError("Flow graph does not match app-owned composition and conditional path")
+                if not resumed:
+                    expected_label = "Verify additional subject" if expected_tier == "silver" else "Additional synthetic check"
+                    if not all(name in view for name in ("Synthetic login", "Verify synthetic subject", expected_label)):
+                        raise RuntimeError("Developer-authored flow labels were not rendered")
                 print("Flow Inspector: modeled branch and actual execution paths rendered; Trace remains available.")
                 print("Visual Inspector: browser rendered the verified journey and independent replay rejection.")
                 print("Inspector: observed operations, pre-sign decision and replay denial verified; fixed-schema storage only.")
@@ -248,7 +252,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     old_tier = 'const MEMBERSHIP_TIER: &str = "gold";'
     if content.count(old_tier) != 1:
         raise RuntimeError("Starter must expose exactly one editable membership tier")
-    source.write_text(content.replace(old_tier, 'const MEMBERSHIP_TIER: &str = "silver";').replace('const REQUIRE_ADDITIONAL_CHECK: bool = false;', 'const REQUIRE_ADDITIONAL_CHECK: bool = true;'))
+    source.write_text(content.replace(old_tier, 'const MEMBERSHIP_TIER: &str = "silver";').replace('const REQUIRE_ADDITIONAL_CHECK: bool = false;', 'const REQUIRE_ADDITIONAL_CHECK: bool = true;').replace('named("Additional synthetic check")', 'named("Verify additional subject")'))
     run([str(cli), "test"], project)
     verify_login("silver")
     verify_login("gold", should_pass=False)

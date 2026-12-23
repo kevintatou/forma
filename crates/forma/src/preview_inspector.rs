@@ -13,6 +13,40 @@ const MAX_FILE_BYTES: u64 = 32_768;
 
 const MAX_FLOW_STAGES: usize = 32;
 
+const MAX_LABEL_BYTES: usize = 40;
+
+/// Explicit developer-authored display text. No runtime labels are accepted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FlowLabel(&'static str);
+
+impl FlowLabel {
+    pub(crate) fn new(value: &'static str) -> Option<Self> {
+        valid_label(value).then_some(Self(value))
+    }
+}
+
+fn valid_label(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_LABEL_BYTES
+        && value.trim() == value
+        && value.bytes().any(|b| b.is_ascii_alphabetic())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b'_'))
+}
+
+fn decode_stage(value: &str) -> Option<(FlowKind, Option<String>)> {
+    if let Some((kind, encoded)) = value.split_once(':') {
+        let label = encoded.replace('~', " ");
+        if !valid_label(&label) {
+            return None;
+        }
+        Some((FlowKind::parse(kind)?, Some(label)))
+    } else {
+        Some((FlowKind::parse(value)?, None))
+    }
+}
+
 /// Structural metadata only: no user or runtime identifiers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FlowKind {
@@ -121,6 +155,7 @@ struct State {
     file: File,
     next_operation: u64,
     events: usize,
+    bytes: u64,
 }
 
 #[derive(Clone)]
@@ -176,6 +211,7 @@ impl PreviewTrace {
             file,
             next_operation: 1,
             events: 0,
+            bytes: 0,
         }))))
     }
 
@@ -193,7 +229,10 @@ impl PreviewTrace {
         let Ok(mut state) = self.0.lock() else {
             return false;
         };
-        if state.events >= MAX_EVENTS {
+        if state.events >= MAX_EVENTS
+            || state.bytes.saturating_add(line.len() as u64) > MAX_FILE_BYTES
+        {
+            state.events = MAX_EVENTS;
             return false;
         }
         if state.file.write_all(line.as_bytes()).is_err() {
@@ -201,17 +240,33 @@ impl PreviewTrace {
             false
         } else {
             state.events += 1;
+            state.bytes += line.len() as u64;
             true
         }
     }
 
-    pub(crate) fn record_plan(&self, operation: u64, plan: &[FlowKind]) -> bool {
-        if operation == 0 || !valid_plan(plan) {
+    pub(crate) fn record_plan(
+        &self,
+        operation: u64,
+        plan: &[FlowKind],
+        labels: Option<&[Option<FlowLabel>]>,
+    ) -> bool {
+        if operation == 0
+            || !valid_plan(plan)
+            || labels.is_some_and(|labels| labels.len() != plan.len())
+        {
             return false;
         }
         let kinds = plan
             .iter()
-            .map(|kind| kind.label())
+            .enumerate()
+            .map(|(index, kind)| {
+                if let Some(label) = labels.and_then(|labels| labels[index]) {
+                    format!("{}:{}", kind.label(), label.0.replace(' ', "~"))
+                } else {
+                    kind.label().to_string()
+                }
+            })
             .collect::<Vec<_>>()
             .join(" ");
         self.append_record(&format!("flow {operation} {kinds}\n"))
@@ -239,16 +294,10 @@ impl PreviewTrace {
     /// Record a proven association between completed authorization and exchange operations.
     /// The caller must have verified the successful code exchange; no code enters this sink.
     pub fn link_successful_exchange(&self, authorization: u64, exchange: u64) {
-        let Ok(mut state) = self.0.lock() else { return };
-        if state.events >= MAX_EVENTS || authorization == 0 || authorization >= exchange {
+        if authorization == 0 || authorization >= exchange {
             return;
         }
-        let line = format!("link {authorization} {exchange}\n");
-        if state.file.write_all(line.as_bytes()).is_err() {
-            state.events = MAX_EVENTS;
-        } else {
-            state.events += 1;
-        }
+        self.append_record(&format!("link {authorization} {exchange}\n"));
     }
 
     /// Only closed-schema metadata can enter the file. Bounded and fail-soft.
@@ -260,22 +309,16 @@ impl PreviewTrace {
         outcome: PreviewOutcome,
         elapsed: Duration,
     ) {
-        let Ok(mut state) = self.0.lock() else { return };
-        if state.events >= MAX_EVENTS || operation == 0 {
+        if operation == 0 {
             return;
         }
-        let line = format!(
+        self.append_record(&format!(
             "{} {} {} {}\n",
             operation,
             step.label(),
             outcome.label(),
             elapsed.as_millis().min(u128::from(u64::MAX))
-        );
-        if state.file.write_all(line.as_bytes()).is_err() {
-            state.events = MAX_EVENTS;
-        } else {
-            state.events += 1;
-        }
+        ));
     }
 }
 
@@ -309,6 +352,7 @@ struct Event {
 struct Snapshot {
     events: Vec<Event>,
     plans: std::collections::BTreeMap<u64, Vec<FlowKind>>,
+    labels: std::collections::BTreeMap<u64, Vec<Option<String>>>,
 }
 impl std::ops::Deref for Snapshot {
     type Target = [Event];
@@ -327,6 +371,7 @@ fn valid_plan(plan: &[FlowKind]) -> bool {
 fn parse(data: &str) -> io::Result<Snapshot> {
     let mut events: Vec<Event> = Vec::new();
     let mut plans = std::collections::BTreeMap::<u64, Vec<FlowKind>>::new();
+    let mut labels = std::collections::BTreeMap::<u64, Vec<Option<String>>>::new();
     let mut count = 0;
     for line in data.split_inclusive('\n') {
         // A live writer may not have finished its final record yet.
@@ -340,11 +385,13 @@ fn parse(data: &str) -> io::Result<Snapshot> {
         }
         if let ["flow", id, kinds @ ..] = fields.as_slice() {
             let id = id.parse::<u64>().map_err(io::Error::other)?;
-            let plan = kinds
+            let (plan, stage_labels): (Vec<_>, Vec<_>) = kinds
                 .iter()
-                .map(|kind| FlowKind::parse(kind))
+                .map(|kind| decode_stage(kind))
                 .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| io::Error::other("invalid preview flow plan"))?;
+                .ok_or_else(|| io::Error::other("invalid preview flow plan"))?
+                .into_iter()
+                .unzip();
             if id == 0
                 || !valid_plan(&plan)
                 || plans.contains_key(&id)
@@ -353,6 +400,7 @@ fn parse(data: &str) -> io::Result<Snapshot> {
                 return Err(io::Error::other("invalid preview flow plan"));
             }
             plans.insert(id, plan);
+            labels.insert(id, stage_labels);
             continue;
         }
         if let ["component", id, stage, phase, outcome, millis] = fields.as_slice() {
@@ -504,7 +552,11 @@ fn parse(data: &str) -> io::Result<Snapshot> {
             millis,
         });
     }
-    Ok(Snapshot { events, plans })
+    Ok(Snapshot {
+        events,
+        plans,
+        labels,
+    })
 }
 
 fn render(events: &[Event]) -> String {
@@ -623,6 +675,7 @@ fn flow_diagram(
     entries: &ObservedEvents<'_>,
     external: bool,
     plan: Option<&[FlowKind]>,
+    labels: Option<&[Option<String>]>,
 ) {
     const ARROW: &str = "<div class=\"flow-arrow\" aria-hidden=\"true\"></div>";
     let direct = entries
@@ -677,12 +730,16 @@ fn flow_diagram(
                 .filter(|(_, event)| event.component.is_some_and(|(id, _)| id == stage))
                 .collect();
             let key = format!("component-{stage}");
+            let label = labels
+                .and_then(|labels| labels.get(index))
+                .and_then(Option::as_deref);
+            let name = |fallback: &str| format!("{stage} · {}", label.unwrap_or(fallback));
             match kind {
                 FlowKind::Login => flow_node(
                     html,
                     &evidence,
                     &key,
-                    "1 · Login component",
+                    &name("Login component"),
                     "flow login",
                     None,
                 ),
@@ -690,7 +747,7 @@ fn flow_diagram(
                     html,
                     &evidence,
                     &key,
-                    &format!("{stage} · Required check"),
+                    &name("Required check"),
                     "required check",
                     None,
                 ),
@@ -699,7 +756,7 @@ fn flow_diagram(
                         html,
                         &evidence,
                         &key,
-                        &format!("{stage} · Conditional decision"),
+                        &name("Conditional decision"),
                         "conditional decision",
                         None,
                     );
@@ -721,7 +778,7 @@ fn flow_diagram(
                         html,
                         &evidence,
                         &format!("{key}-run"),
-                        "Execute check",
+                        label.unwrap_or("Execute check"),
                         "conditional check",
                         None,
                     );
@@ -928,6 +985,7 @@ fn render_ui(events: &Snapshot) -> String {
             entries,
             external,
             events.plans.get(&id).map(Vec::as_slice),
+            events.labels.get(&id).map(Vec::as_slice),
         );
         html.push_str("</section>");
     }
@@ -963,7 +1021,7 @@ fn render_ui(events: &Snapshot) -> String {
         for (index, event) in entries {
             // All interpolated values are numbers or closed-schema static labels.
             write!(html, "<li><details><summary><span class=\"dot {}\" aria-hidden=\"true\"></span><span class=\"step\">{}</span><span class=\"outcome {}\">{}</span><span class=\"duration\">{} ms</span></summary><dl><div><dt>Recorded event</dt><dd>{index}</dd></div><div><dt>Operation</dt><dd>{}</dd></div><div><dt>Outcome</dt><dd>{}</dd></div><div><dt>Elapsed</dt><dd>{} ms</dd></div></dl></details></li>",
-                event.outcome, if let Some((stage, _)) = event.component { format!("Component {stage}: {}", event.step) } else { event.step.to_string() }, event.outcome, event.outcome, event.millis, event.operation, event.outcome, event.millis).expect("write to string");
+                event.outcome, if let Some((stage, _)) = event.component { format!("Component {stage}: {}", events.labels.get(&event.operation).and_then(|labels| labels.get(stage - 1)).and_then(Option::as_deref).unwrap_or(event.step)) } else { event.step.to_string() }, event.outcome, event.outcome, event.millis, event.operation, event.outcome, event.millis).expect("write to string");
         }
         html.push_str("</ol></section>");
     }
@@ -1179,6 +1237,71 @@ mod tests {
         ] {
             assert!(parse(malformed).is_err());
         }
+    }
+
+    #[test]
+    fn named_stages_are_safe_and_backward_compatible() {
+        let snapshot = parse("flow 1 login:Synthetic~login required:Verify~subject conditional\ncomponent 1 1 run accepted 0\ncomponent 1 2 run accepted 1\ncomponent 1 3 decision skipped 0\n1 authentication accepted 0\n").unwrap();
+        let html = render_ui(&snapshot);
+        assert!(html.contains("1 · Synthetic login"));
+        assert!(html.contains("2 · Verify subject"));
+        assert!(html.contains("3 · Conditional decision"));
+        for invalid in [
+            "",
+            " ",
+            "123",
+            " trailing ",
+            "<script>",
+            "a&b",
+            "a\nb",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ] {
+            assert!(!valid_label(invalid));
+        }
+        assert!(FlowLabel::new("Verify subject-2").is_some());
+        for malformed in [
+            "login:<script>",
+            "login:~leading",
+            "login:trailing~",
+            "login:a&b",
+            "login:",
+        ] {
+            assert!(parse(&format!("flow 1 {malformed}\n")).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn long_named_plans_respect_the_byte_cap() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let project = std::env::temp_dir().join(format!("forma-label-bound-{stamp}"));
+        fs::create_dir(&project).unwrap();
+        let trace = PreviewTrace::create(&project).unwrap();
+        let mut plan = vec![FlowKind::Required; MAX_FLOW_STAGES];
+        plan[0] = FlowKind::Login;
+        let labels =
+            vec![FlowLabel::new("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmn"); MAX_FLOW_STAGES];
+        assert!(labels[0].is_some());
+        let mut accepted = 0;
+        for operation in 1..=MAX_EVENTS as u64 {
+            if trace.record_plan(operation, &plan, Some(&labels)) {
+                accepted += 1;
+            }
+        }
+        assert!(accepted > 0 && accepted < MAX_EVENTS);
+        drop(trace);
+        let path = fs::read_dir(directory(&project))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(fs::metadata(&path).unwrap().len() <= MAX_FILE_BYTES);
+        assert!(parse(&fs::read_to_string(path).unwrap()).is_ok());
+        fs::remove_dir_all(project).unwrap();
     }
 
     #[test]
