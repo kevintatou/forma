@@ -57,3 +57,20 @@ The automated starter test edits only the generated application, rebuilds,
 checks both independently signed values against the explicit new expectation,
 and verifies that a stale expectation fails. This is a local synthetic
 development demonstration, not production hot reload or a general claims viewer.
+
+### Inspect observed operations (local experimental snapshot)
+
+While the generated app is running, or after it stops, run `forma inspect`
+in another terminal in the project directory. It reads the latest private
+`.forma-preview/run-*.events` file and renders fixed step/outcome labels,
+run-local operation numbers and elapsed times. Authentication and authorization
+redirect belong to one operation; pre-sign enrichment and token exchange share
+another. Replay rejection is recorded as a separate exchange attempt.
+
+This is observed operation evidence, not a fully correlated journey graph or
+static flow inference. Events never carry claims, tokens, subjects, client IDs,
+URLs, cookies, state, nonce or free-form errors; malformed records are rejected.
+Files are user-private on Unix and capped at 256 events per run. Delete old
+`.forma-preview` files to clear local history. Storage failures do not change
+authentication outcomes. No production exporter, interactive replay, external
+provider tracing or cross-request correlation is claimed.

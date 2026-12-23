@@ -111,7 +111,7 @@ fn scaffold(name: &str, sdk: &Path, runtime: Option<&Path>) -> Result<()> {
         &project.join("rust-toolchain.toml"),
         include_str!("../../../../rust-toolchain.toml"),
     )?;
-    write_new(&project.join(".gitignore"), "/target/\n")?;
+    write_new(&project.join(".gitignore"), "/target/\n/.forma-preview/\n")?;
     if runtime.is_some() {
         write_new(
             &project.join("LICENSE"),
@@ -158,7 +158,10 @@ fn run(args: &[String]) -> Result<()> {
                 return match command.as_str() {
                     "dev" => cargo(&project, &["run", "--locked"]),
                     "test" => cargo(&project, &["test", "--locked"]),
-                    _ => Err("Inspector is not integrated into the OIDC experiment yet".into()),
+                    _ => {
+                        print!("{}", forma::preview_inspector::inspect(&project)?);
+                        Ok(())
+                    }
                 };
             }
             println!("Forma synthetic source preview — no real authentication or token issuance");

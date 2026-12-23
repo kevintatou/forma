@@ -435,3 +435,10 @@ async fn developer_router_accepts_explicit_enrichment() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn traced_router_can_run_without_storage() {
+    let address = ([127, 0, 0, 1], 8080).into();
+    let _router =
+        support::router_with_trace(app_on(false, address), ISSUER, DemoGrantEnrichment, None).await;
+}

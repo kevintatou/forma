@@ -28,7 +28,7 @@ use std::{
     future::{Future, ready},
     process::Command,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
 
@@ -38,6 +38,25 @@ use forma::SyntheticJourneyStore;
 use transport::WebPending;
 
 pub(crate) const CLIENT: &str = "native-demo";
+
+use forma::preview_inspector::{PreviewOutcome, PreviewStep, PreviewTrace};
+
+tokio::task_local! { static OBSERVED_OPERATION: (PreviewTrace, u64); }
+
+async fn observe<T>(trace: Option<PreviewTrace>, future: impl Future<Output = T>) -> T {
+    if let Some(trace) = trace {
+        let operation = trace.operation();
+        OBSERVED_OPERATION.scope((trace, operation), future).await
+    } else {
+        future.await
+    }
+}
+
+fn record(step: PreviewStep, outcome: PreviewOutcome, started: Instant) {
+    let _ = OBSERVED_OPERATION.try_with(|(trace, operation)| {
+        trace.record(*operation, step, outcome, started.elapsed());
+    });
+}
 
 // Application-side components intentionally use only Forma contracts.
 struct DemoLogin;
@@ -144,26 +163,42 @@ fn grant_hook<E: SyntheticGrantEnrichment + 'static>(
         let client = client.clone();
         let provider = Arc::clone(&provider);
         Box::pin(async move {
-            if client.id().as_str() != client_id {
-                return Err(PreSignClaimsError);
-            }
-            let identity = SyntheticIdentity::new(subject).map_err(|_| PreSignClaimsError)?;
-            let scopes = granted_scope
-                .split_ascii_whitespace()
-                .map(|scope| match scope {
-                    "openid" => Ok(LocalScope::OpenId),
-                    "profile" => Ok(LocalScope::Profile),
-                    _ => Err(PreSignClaimsError),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let context = SyntheticGrantContext::from_adapter(&client, &identity, &scopes)
-                .map_err(|_| PreSignClaimsError)?;
-            let proposed =
-                tokio::time::timeout(Duration::from_millis(500), provider.enrich_grant(context))
-                    .await
-                    .map_err(|_| PreSignClaimsError)?
+            let started = Instant::now();
+            let result = async {
+                if client.id().as_str() != client_id {
+                    return Err(PreSignClaimsError);
+                }
+                let identity = SyntheticIdentity::new(subject).map_err(|_| PreSignClaimsError)?;
+                let scopes = granted_scope
+                    .split_ascii_whitespace()
+                    .map(|scope| match scope {
+                        "openid" => Ok(LocalScope::OpenId),
+                        "profile" => Ok(LocalScope::Profile),
+                        _ => Err(PreSignClaimsError),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let context = SyntheticGrantContext::from_adapter(&client, &identity, &scopes)
                     .map_err(|_| PreSignClaimsError)?;
-            project(&proposed, &scopes)
+                let proposed = tokio::time::timeout(
+                    Duration::from_millis(500),
+                    provider.enrich_grant(context),
+                )
+                .await
+                .map_err(|_| PreSignClaimsError)?
+                .map_err(|_| PreSignClaimsError)?;
+                project(&proposed, &scopes)
+            }
+            .await;
+            record(
+                PreviewStep::PreSignEnrichment,
+                if result.is_ok() {
+                    PreviewOutcome::Accepted
+                } else {
+                    PreviewOutcome::Rejected
+                },
+                started,
+            );
+            result
         })
     })
 }
@@ -251,8 +286,22 @@ pub(crate) async fn authorize<A: SyntheticAuthentication>(
     config: &OpConfig,
     store: &mut dyn OpStore,
 ) -> Result<AuthorizeOutcome, LocalError> {
-    let id = ClientId::new(req.client_id.clone())?;
-    let user = app.authenticate_synthetic(&id, &req.redirect_uri).await?;
+    let started = Instant::now();
+    let result = async {
+        let id = ClientId::new(req.client_id.clone())?;
+        app.authenticate_synthetic(&id, &req.redirect_uri).await
+    }
+    .await;
+    record(
+        PreviewStep::Authentication,
+        if result.is_ok() {
+            PreviewOutcome::Accepted
+        } else {
+            PreviewOutcome::Rejected
+        },
+        started,
+    );
+    let user = result?;
     let identity = Identity {
         provider_id: "forma-synthetic".into(),
         external_id: user.subject().into(),
@@ -260,7 +309,18 @@ pub(crate) async fn authorize<A: SyntheticAuthentication>(
         username: None,
         attributes: HashMap::new(),
     };
-    Ok(handle_authorize(req, identity, config, store).await)
+    let started = Instant::now();
+    let outcome = handle_authorize(req, identity, config, store).await;
+    record(
+        PreviewStep::AuthorizationRedirect,
+        if matches!(outcome, AuthorizeOutcome::Redirect(_)) {
+            PreviewOutcome::Returned
+        } else {
+            PreviewOutcome::Rejected
+        },
+        started,
+    );
+    Ok(outcome)
 }
 
 struct Host<A> {
@@ -269,6 +329,7 @@ struct Host<A> {
     store: Box<dyn OpStore>,
     tokens: TokenManager,
     resumable: bool,
+    trace: Option<PreviewTrace>,
     pending: HashMap<String, WebPending>,
     checkpoints: SyntheticJourneyStore<bool>,
 }
@@ -309,9 +370,13 @@ async fn authorization<A: SyntheticAuthentication>(
         return StatusCode::FORBIDDEN.into_response();
     }
     let Host {
-        app, config, store, ..
+        app,
+        config,
+        store,
+        trace,
+        ..
     } = &mut *host;
-    match authorize(app, req, config, store.as_mut()).await {
+    match observe(trace.clone(), authorize(app, req, config, store.as_mut())).await {
         Ok(AuthorizeOutcome::Redirect(url)) => Redirect::to(&url).into_response(),
         _ => StatusCode::BAD_REQUEST.into_response(),
     }
@@ -326,9 +391,25 @@ async fn token<A: SyntheticAuthentication>(
         config,
         store,
         tokens,
+        trace,
         ..
     } = &mut *host;
-    let mut res = match handle_token(req, None, config, store.as_mut(), tokens).await {
+    let result = observe(trace.clone(), async {
+        let started = Instant::now();
+        let result = handle_token(req, None, config, store.as_mut(), tokens).await;
+        record(
+            PreviewStep::TokenExchange,
+            if result.is_ok() {
+                PreviewOutcome::Accepted
+            } else {
+                PreviewOutcome::Rejected
+            },
+            started,
+        );
+        result
+    })
+    .await;
+    let mut res = match result {
         Ok(tokens) => Json(tokens).into_response(),
         Err(err) => (StatusCode::BAD_REQUEST, Json(err)).into_response(),
     };
@@ -361,7 +442,7 @@ pub(crate) async fn router<A: SyntheticAuthentication + 'static>(
     resumable: bool,
 ) -> Router {
     let (config, store, tokens) = engine_at(&app, issuer).await;
-    host_router(app, config, store, tokens, resumable)
+    host_router(app, config, store, tokens, resumable, None)
 }
 
 pub(crate) async fn router_with_provider<
@@ -374,7 +455,23 @@ pub(crate) async fn router_with_provider<
     provider: E,
 ) -> Router {
     let (config, store, tokens) = engine_at_with_provider(&app, issuer, provider).await;
-    host_router(app, config, store, tokens, resumable)
+    host_router(app, config, store, tokens, resumable, None)
+}
+
+pub(crate) async fn router_with_trace<
+    A: SyntheticAuthentication + 'static,
+    E: SyntheticGrantEnrichment + 'static,
+>(
+    app: LocalApplication<A>,
+    issuer: &str,
+    provider: E,
+    trace: Option<PreviewTrace>,
+) -> Router {
+    if trace.is_none() {
+        return router_with_provider(app, issuer, false, provider).await;
+    }
+    let (config, store, tokens) = engine_at_with_provider(&app, issuer, provider).await;
+    host_router(app, config, store, tokens, false, trace)
 }
 
 fn host_router<A: SyntheticAuthentication + 'static>(
@@ -383,6 +480,7 @@ fn host_router<A: SyntheticAuthentication + 'static>(
     store: Box<dyn OpStore>,
     tokens: TokenManager,
     resumable: bool,
+    trace: Option<PreviewTrace>,
 ) -> Router {
     let host = Arc::new(Mutex::new(Host {
         app,
@@ -390,6 +488,7 @@ fn host_router<A: SyntheticAuthentication + 'static>(
         store,
         tokens,
         resumable,
+        trace,
         pending: HashMap::new(),
         checkpoints: SyntheticJourneyStore::new(),
     }));

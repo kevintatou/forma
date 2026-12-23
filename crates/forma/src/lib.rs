@@ -27,3 +27,6 @@ pub use local::{
     ClientId, LocalApplication, LocalClient, LocalError, LocalScope, LoopbackRedirect,
     SyntheticAuthentication, SyntheticContext, SyntheticIdentity,
 };
+
+#[doc(hidden)]
+pub mod preview_inspector;
