@@ -52,8 +52,14 @@ snapshot path without opening a browser, including on CI. Every export is a new
 file (Unix permissions 0600); remove old snapshots and run files when no longer
 needed. The page has no script, external assets, HTTP server or credentials.
 Expand individual events for their recorded order, outcome and elapsed time.
-Operation groups are keyed by run-local operation ID, not a correlated identity
-journey; order within a group is preserved, and recorded event order is shown in
-the details. The view is a snapshot, not a live stream: re-run the command to
+For direct synthetic logins, a successful engine-validated authorization-code
+exchange is linked to its issuing authorization operation. A bounded in-memory
+map holds short-lived code fingerprints (not raw codes); fingerprints are never
+written to the trace or UI. The map is capped at 128, expires with the code and
+removes links on success. Failed exchanges, replays, expired/unknown or
+unobserved codes remain unlinked. Links record only run-local numeric operation
+IDs; older traces still render as unlinked. The display is not a full identity
+journey graph, and does not yet correlate resumable or external-provider flows.
+Recorded event order and operation ID are shown in the details. The view is a snapshot, not a live stream: re-run the command to
 refresh. Malformed input fails closed without writing or exposing a snapshot.
 The default synthetic starter and production engine selection are unchanged.

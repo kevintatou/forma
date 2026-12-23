@@ -442,3 +442,137 @@ async fn traced_router_can_run_without_storage() {
     let _router =
         support::router_with_trace(app_on(false, address), ISSUER, DemoGrantEnrichment, None).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_journeys_link_reverse_order_exchanges_without_linking_replays() {
+    use forma::preview_inspector::{PreviewTrace, inspect};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let issuer = format!("http://{address}");
+    let redirect = format!("{issuer}/callback");
+    let project = std::env::temp_dir().join(format!(
+        "forma-journey-correlation-{}-{}",
+        std::process::id(),
+        address.port()
+    ));
+    std::fs::create_dir(&project).unwrap();
+    let trace = PreviewTrace::create(&project).unwrap();
+    let router = support::router_with_trace(
+        app_on(false, address),
+        &issuer,
+        DemoGrantEnrichment,
+        Some(trace),
+    )
+    .await;
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let issue = || {
+        let response = Command::new("curl")
+            .args([
+                "--silent",
+                "--show-error",
+                "--noproxy",
+                "*",
+                "--max-time",
+                "10",
+                "--dump-header",
+                "-",
+                "--output",
+                "/dev/null",
+                "--get",
+                "--header",
+                "Sec-Fetch-Site: same-origin",
+            ])
+            .args([
+                "--data-urlencode",
+                &format!("client_id={CLIENT}"),
+                "--data-urlencode",
+                &format!("redirect_uri={redirect}"),
+                "--data-urlencode",
+                "response_type=code",
+                "--data-urlencode",
+                "scope=openid profile",
+                "--data-urlencode",
+                &format!("code_challenge={CHALLENGE}"),
+                "--data-urlencode",
+                "code_challenge_method=S256",
+                "--data-urlencode",
+                "state=trace-test",
+                "--data-urlencode",
+                "nonce=trace-nonce",
+            ])
+            .arg(format!("{issuer}/authorize"))
+            .output()
+            .unwrap();
+        assert!(response.status.success());
+        let headers = String::from_utf8(response.stdout).unwrap();
+        let location = headers
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.eq_ignore_ascii_case("location").then(|| value.trim())
+            })
+            .expect("authorization redirect");
+        Url::parse(location)
+            .unwrap()
+            .query_pairs()
+            .find(|(k, _)| k == "code")
+            .expect("issued code")
+            .1
+            .into_owned()
+    };
+    let exchange = |code: &str| {
+        let response = Command::new("curl")
+            .args([
+                "--silent",
+                "--show-error",
+                "--noproxy",
+                "*",
+                "--max-time",
+                "10",
+                "--output",
+                "/dev/null",
+                "--write-out",
+                "%{http_code}",
+                "--data-urlencode",
+                "grant_type=authorization_code",
+                "--data-urlencode",
+                &format!("code={code}"),
+                "--data-urlencode",
+                &format!("client_id={CLIENT}"),
+                "--data-urlencode",
+                &format!("redirect_uri={redirect}"),
+                "--data-urlencode",
+                &format!("code_verifier={VERIFIER}"),
+            ])
+            .arg(format!("{issuer}/token"))
+            .output()
+            .unwrap();
+        assert!(response.status.success());
+        String::from_utf8(response.stdout).unwrap()
+    };
+    let first = issue();
+    let second = issue();
+    assert_ne!(first, second);
+    assert_eq!(exchange(&second), "200");
+    assert_eq!(exchange(&first), "200");
+    assert_eq!(exchange(&second), "400");
+    assert_eq!(exchange("unknown-code"), "400");
+    let output = inspect(&project).unwrap();
+    assert!(output.contains("journey 2: operation 2 + operation 3 (verified exchange)"));
+    assert!(output.contains("journey 1: operation 1 + operation 4 (verified exchange)"));
+    assert_eq!(
+        output
+            .lines()
+            .filter(|line| line.starts_with("journey "))
+            .count(),
+        2
+    );
+    assert!(output.contains("operation 5: token exchange — rejected"));
+    assert!(output.contains("operation 6: token exchange — rejected"));
+    for secret in [&first, &second, "trace-test", "trace-nonce", "unknown-code"] {
+        assert!(!output.contains(secret));
+    }
+    task.abort();
+    std::fs::remove_dir_all(project).unwrap();
+}
