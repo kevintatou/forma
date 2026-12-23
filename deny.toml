@@ -64,8 +64,25 @@ ignore = [
 
 [licenses]
 version = 2
-allow = ["Apache-2.0", "MIT"]
+# Permissive software/data licenses reviewed for the Authkestra v0.16.3
+# signed candidate (#56; evaluation run 51334058447).
+# ISC: preserve copyright and permission notices.
+# BSD-3-Clause: retain source/binary notices and disclaimers; no endorsement.
+# Unicode-3.0: retain notices with copies or associated documentation; no endorsement.
+# See https://opensource.org/license/isc
+# https://opensource.org/license/bsd-3-clause
+# https://opensource.org/license/unicode-3.0
+allow = ["Apache-2.0", "MIT", "ISC", "BSD-3-Clause", "Unicode-3.0"]
 confidence-threshold = 0.9
+
+# Mozilla root certificate data via rustls-platform-verifier -> reqwest.
+# CDLA is a data agreement, not a general software license allowance.
+# The shared data must be accompanied by the agreement text.
+# Re-review on version change; include license/notice material in releases.
+# https://spdx.org/licenses/CDLA-Permissive-2.0.html
+exceptions = [
+  { crate = "webpki-root-certs@1.0.12", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"
