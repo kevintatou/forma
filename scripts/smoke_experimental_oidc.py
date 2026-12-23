@@ -5,6 +5,7 @@ synthetic tokens. Cold compilation and warm sign-in are reported separately.
 """
 import argparse
 import http.cookiejar
+import json
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -68,6 +69,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
             start = time.monotonic()
             server = subprocess.Popen([str(cli), "dev"] + (["--mock-external"] if resumed else []), cwd=project, env=env,
                                       stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            watcher = live_browser = None
             try:
                 url = None
                 for _ in range(600):
@@ -83,6 +85,63 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                 if not url:
                     raise RuntimeError("No loopback startup URL")
                 startup = time.monotonic() - start
+                if resumed:
+                    # Keep one browser tab open while the real runtime writes events.
+                    # DevTools is test-only, on an ephemeral loopback port.
+                    watch_log = work / "live-watch.log"
+                    with watch_log.open("w") as out:
+                        watcher = subprocess.Popen([str(cli), "inspect", "--ui", "--watch", "--no-open"],
+                                                   cwd=project, env=env, stdout=out, stderr=subprocess.STDOUT,
+                                                   start_new_session=True)
+                    def wait_until(callback, description):
+                        for _ in range(150):
+                            if watcher.poll() is not None or (live_browser and live_browser.poll() is not None):
+                                raise RuntimeError("Live Inspector or its browser exited")
+                            result = callback()
+                            if result:
+                                return result
+                            time.sleep(0.1)
+                        raise RuntimeError("Timed out: " + description)
+                    def live_file():
+                        for line in watch_log.read_text().splitlines():
+                            candidate = Path(line)
+                            if candidate.parent == project / ".forma-preview" and candidate.name.startswith("inspector-live-") and candidate.is_file():
+                                return candidate
+                    live_path = wait_until(live_file, "private watch file")
+                    profile = work / "live-chrome"
+                    live_browser = subprocess.Popen(
+                        [chrome, "--headless", "--no-sandbox", "--disable-gpu",
+                         "--disable-dev-shm-usage", "--disable-background-networking",
+                         "--no-first-run", "--no-default-browser-check",
+                         "--remote-debugging-port=0", f"--user-data-dir={profile}", live_path.as_uri()],
+                        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                    def debug_port():
+                        try:
+                            return int((profile / "DevToolsActivePort").read_text().splitlines()[0])
+                        except (OSError, ValueError, IndexError):
+                            return None
+                    port = wait_until(debug_port, "browser debugging port")
+                    devtools = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    tab_ids = set()
+                    def live_check(marker):
+                        raw_path = sorted((project / ".forma-preview").glob("run-*.events"))[-1]
+                        count = sum(not line.startswith(("link ", "flow ")) for line in raw_path.read_text().splitlines())
+                        expected = f"Forma Live Inspector · {count} events"
+                        def updated():
+                            try:
+                                with devtools.open(f"http://127.0.0.1:{port}/json/list", timeout=1) as response:
+                                    tabs = json.load(response)
+                                matches = [tab for tab in tabs if tab.get("type") == "page" and tab.get("url") == live_path.as_uri() and tab.get("title") == expected]
+                                if len(matches) != 1 or marker not in live_path.read_text():
+                                    return False
+                                tab_ids.add(matches[0]["id"])
+                                return True
+                            except (OSError, ValueError):
+                                return False
+                        wait_until(updated, expected)
+                        if len(tab_ids) != 1 or live_path.stat().st_mode & 0o077:
+                            raise RuntimeError("Live Inspector changed tab or lost private permissions")
+                    live_check("No completed events recorded yet.")
                 browser = subprocess.run(
                     [chrome, "--headless", "--no-sandbox", "--disable-gpu",
                      "--disable-dev-shm-usage", "--disable-background-networking",
@@ -116,6 +175,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                 if len(links) != 1 or links[0][0] != links[0][1] or links[0][1] not in auth or links[0][2] not in exchange or links[0][2] in replay:
                     raise RuntimeError("Inspector did not link only the successful code exchange")
                 if resumed:
+                    live_check('data-node="exchange" data-observed="true"')
                     # Independent browser clients can be cancelled after waiting, but
                     # invalid CSRF must not create attributable resume/cancel events.
                     jar = http.cookiejar.CookieJar()
@@ -135,6 +195,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                         waiting_html = waiting.read().decode()
                         if waiting.status != 202:
                             raise RuntimeError("Expected external waiting checkpoint")
+                    live_check('class="flow-node waiting" data-node="provider-start"')
                     csrf = re.search(r'name="csrf" value="([a-f0-9]{64})"', waiting_html).group(1)
                     before_cancel = subprocess.check_output([str(cli), "inspect"], cwd=project, env=env, text=True)
                     def cancel(value):
@@ -158,6 +219,9 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                     if len(cancelled_ids) != 1 or cancelled_ids & auth or not cancelled_ids <= ids("external provider start", "waiting") or csrf in trace:
                         raise RuntimeError("Cancelled mock journey not safely separated")
                     print("Mock journey cancellation verified; invalid CSRF left the trace unchanged.")
+                    live_check('data-node="provider-cancelled" data-observed="true"')
+                    print("Live Inspector: one browser tab automatically refreshed from empty to verified exchange, waiting and cancellation.")
+
                 if not resumed:
                     op = next(iter(auth))
                     if (f"operation {op}: component 1: flow login — accepted" not in trace or
@@ -231,6 +295,14 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                 print(f"Verified signed tier {expected_tier}: startup {startup:.1f}s; browser login {warm:.1f}s")
                 return startup, warm
             finally:
+                for process in (live_browser, watcher):
+                    if process is not None and process.poll() is None:
+                        os.killpg(process.pid, signal.SIGTERM)
+                        try:
+                            process.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            os.killpg(process.pid, signal.SIGKILL)
+                            process.wait()
                 if server.poll() is None:
                     os.killpg(server.pid, signal.SIGTERM)
                     try:

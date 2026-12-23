@@ -11,7 +11,7 @@ const HELP: &str = "Forma source preview (synthetic identities only)\n\
     forma new NAME --experimental-oidc-runtime-path PATH\n\
     forma dev [--mock-external]\n\
     forma test\n\
-    forma inspect [--ui [--no-open]]\n\
+    forma inspect [--ui [--watch] [--no-open]]\n\
     Run dev, test and inspect from the generated project directory.";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -151,7 +151,11 @@ fn run(args: &[String]) -> Result<()> {
         [command, flag, rest @ ..]
             if command == "inspect"
                 && flag == "--ui"
-                && (rest.is_empty() || rest == ["--no-open"]) =>
+                && (rest.is_empty()
+                    || rest == ["--no-open"]
+                    || rest == ["--watch"]
+                    || rest == ["--watch", "--no-open"]
+                    || rest == ["--no-open", "--watch"]) =>
         {
             let project = env::current_dir()?;
             if !project.join("Cargo.toml").is_file()
@@ -162,9 +166,18 @@ fn run(args: &[String]) -> Result<()> {
                     "visual Inspector requires a generated experimental OIDC project".into(),
                 );
             }
-            let path = forma::preview_inspector::inspect_ui(&project)?;
+            let watch = rest.iter().any(|arg| arg == "--watch");
+            let live = if watch {
+                Some(forma::preview_inspector::LiveInspector::start(&project)?)
+            } else {
+                None
+            };
+            let path = match &live {
+                Some(live) => live.path().to_path_buf(),
+                None => forma::preview_inspector::inspect_ui(&project)?,
+            };
             println!("{}", path.display());
-            if rest.is_empty() {
+            if !rest.iter().any(|arg| arg == "--no-open") {
                 let opener = if cfg!(target_os = "macos") {
                     "open"
                 } else {
@@ -175,7 +188,16 @@ fn run(args: &[String]) -> Result<()> {
                     .status()
                     .is_ok_and(|status| status.success())
                 {
-                    eprintln!("Open the private snapshot path in your browser.");
+                    eprintln!("Open the private Inspector path in your browser.");
+                }
+            }
+            if let Some(live) = live {
+                eprintln!(
+                    "Watching local preview events. Ctrl-C to stop; the page then retains its last check time."
+                );
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    live.refresh()?;
                 }
             }
         }
