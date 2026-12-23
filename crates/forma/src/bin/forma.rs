@@ -8,7 +8,9 @@ use std::{
 
 const HELP: &str = "Forma source preview (synthetic identities only)\n\
     forma new NAME [--sdk-path PATH]\n\
+    forma new NAME --experimental-oidc\n\
     forma new NAME --experimental-oidc-runtime-path PATH\n\
+    forma doctor [--experimental-oidc]\n\
     forma dev [--mock-external]\n\
     forma test\n\
     forma inspect [--ui [--watch] [--no-open]]\n\
@@ -129,12 +131,206 @@ fn scaffold(name: &str, sdk: &Path, runtime: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
+fn sdk_path() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn experimental_runtime() -> PathBuf {
+    sdk_path().join("../../experiments/dependencies/authkestra-native")
+}
+
+const TOOLCHAIN: &str = include_str!("../../../../rust-toolchain.toml");
+
+fn pinned_channel() -> &'static str {
+    TOOLCHAIN
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "channel").then(|| value.trim().trim_matches('"'))
+        })
+        .expect("checked-in toolchain declares a channel")
+}
+
+fn toolchain_matches(value: &str, channel: &str) -> bool {
+    value == channel
+        || value
+            .strip_prefix(channel)
+            .is_some_and(|suffix| suffix.starts_with('-'))
+}
+
+fn executable_on_path(name: &str) -> bool {
+    env::var_os("PATH").is_some_and(|path| {
+        env::split_paths(&path).any(|dir| {
+            let path = dir.join(name);
+            let Ok(metadata) = path.metadata() else {
+                return false;
+            };
+            if !metadata.is_file() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                metadata.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        })
+    })
+}
+
+// No cargo invocation, dependency resolution, installation, or project code execution.
+fn doctor(experimental: bool) -> Result<()> {
+    let project = env::current_dir()?;
+    let marker = project.join(".forma-experimental-oidc").is_file();
+    let experimental = experimental || marker;
+    println!(
+        "Forma doctor — {} preview (read-only checks)",
+        if experimental {
+            "experimental OIDC"
+        } else {
+            "synthetic source"
+        }
+    );
+    let mut failures = 0;
+    let mut check = |ok: bool, label: &str, remedy: &str| {
+        if ok {
+            println!("[ok] {label}");
+        } else {
+            println!("[missing] {label}: {remedy}");
+            failures += 1;
+        }
+    };
+    check(
+        cfg!(target_os = "linux") && cfg!(target_arch = "x86_64"),
+        "Supported preview platform (Linux x86_64)",
+        "Use the documented Linux x86_64 environment.",
+    );
+    let channel = pinned_channel();
+    let command = format!(
+        "Install the pinned toolchain manually: rustup toolchain install {channel} --profile minimal --component rustfmt --component clippy"
+    );
+    let rustup = executable_on_path("rustup");
+    let toolchain = rustup
+        && Command::new("rustup")
+            .args(["toolchain", "list"])
+            .output()
+            .is_ok_and(|output| {
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout)
+                        .lines()
+                        .filter_map(|line| line.split_whitespace().next())
+                        .any(|name| toolchain_matches(name, channel))
+            });
+    check(
+        rustup,
+        "rustup on PATH",
+        "Install Rust using rustup and add its bin directory to PATH.",
+    );
+    check(
+        toolchain,
+        &format!("Pinned Rust toolchain {channel} installed"),
+        &command,
+    );
+    check(
+        executable_on_path("cargo"),
+        "Cargo on PATH",
+        "Add the Rust toolchain's bin directory to PATH.",
+    );
+    check(
+        executable_on_path("rustc"),
+        "rustc on PATH",
+        "Add the Rust toolchain's bin directory to PATH.",
+    );
+    check(
+        env::var("RUSTUP_TOOLCHAIN").map_or(true, |value| toolchain_matches(&value, channel)),
+        "Rustup environment override compatible",
+        "Unset RUSTUP_TOOLCHAIN or select the pinned channel.",
+    );
+    check(
+        executable_on_path("cc"),
+        "System C compiler (cc)",
+        "Install the Linux build-essential tools.",
+    );
+    check(
+        sdk_path().join("Cargo.toml").is_file() && sdk_path().join("src/lib.rs").is_file(),
+        "Local Forma SDK source",
+        "Reinstall the CLI from the current trusted Forma checkout.",
+    );
+    if experimental {
+        let runtime = experimental_runtime();
+        check(
+            runtime.join("Cargo.toml").is_file() && runtime.join("src/lib.rs").is_file(),
+            "Local experimental OIDC bridge source",
+            "Restore the bridge directory or reinstall the CLI from a complete trusted checkout.",
+        );
+        check(
+            executable_on_path("git"),
+            "Git on PATH",
+            "Install Git for the source checkout.",
+        );
+        check(
+            executable_on_path("make"),
+            "Make on PATH",
+            "Install the Linux build-essential tools.",
+        );
+        if ![
+            "google-chrome",
+            "google-chrome-stable",
+            "chromium",
+            "firefox",
+        ]
+        .iter()
+        .any(|name| executable_on_path(name))
+        {
+            println!(
+                "[note] No common browser detected on PATH. Open the loopback URL in an installed browser; automated smoke tests use Chrome/Chromium."
+            );
+        }
+    }
+    if marker {
+        for (file, label) in [
+            ("Cargo.toml", "Project manifest"),
+            ("Cargo.lock", "Project lockfile"),
+            ("src/main.rs", "Project entry point"),
+        ] {
+            check(
+                project.join(file).is_file(),
+                label,
+                "Restore the generated project file or scaffold a new project.",
+            );
+        }
+        check(
+            fs::read_to_string(project.join("rust-toolchain.toml"))
+                .is_ok_and(|value| value == TOOLCHAIN),
+            "Generated project toolchain matches CLI",
+            "Restore the generated rust-toolchain.toml or regenerate from the trusted checkout.",
+        );
+    }
+    if failures > 0 {
+        return Err(
+            format!("{failures} prerequisite check(s) failed; see suggested fixes above").into(),
+        );
+    }
+    println!(
+        "Prerequisite checks passed. This does not build the app, verify network access, validate dependencies or establish release readiness."
+    );
+    Ok(())
+}
+
 fn run(args: &[String]) -> Result<()> {
     match args {
         [] => println!("{HELP}"),
         [command] if command == "--help" || command == "-h" => println!("{HELP}"),
         [command, name] if command == "new" => {
             scaffold(name, Path::new(env!("CARGO_MANIFEST_DIR")), None)?;
+        }
+        [command] if command == "doctor" => doctor(false)?,
+        [command, flag] if command == "doctor" && flag == "--experimental-oidc" => doctor(true)?,
+        [command, name, flag] if command == "new" && flag == "--experimental-oidc" => {
+            scaffold(name, sdk_path(), Some(&experimental_runtime()))?;
         }
         [command, name, flag, sdk] if command == "new" && flag == "--sdk-path" => {
             scaffold(name, &PathBuf::from(sdk), None)?;
@@ -257,7 +453,20 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_name;
+    use super::{pinned_channel, toolchain_matches, valid_name};
+
+    #[test]
+    fn pinned_toolchain_match_is_exact_or_host_qualified() {
+        let channel = pinned_channel();
+        assert!(channel.chars().all(|c| c.is_ascii_digit() || c == '.'));
+        assert!(toolchain_matches(channel, channel));
+        assert!(toolchain_matches(
+            &format!("{channel}-x86_64-unknown-linux-gnu"),
+            channel
+        ));
+        assert!(!toolchain_matches(&format!("{channel}0"), channel));
+        assert!(!toolchain_matches("stable", channel));
+    }
 
     #[test]
     fn project_names_reject_paths_and_reserved_names() {

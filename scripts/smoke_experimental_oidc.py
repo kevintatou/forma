@@ -23,7 +23,6 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--reuse-target", type=Path, help="Reuse a Cargo target directory for an explicitly warm build")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
-runtime = root / "experiments/dependencies/authkestra-native"
 chrome = next((p for n in ("google-chrome", "google-chrome-stable", "chromium")
                if (p := shutil.which(n))), None)
 if chrome is None:
@@ -42,8 +41,13 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     work = Path(directory)
     project = work / "first-login"
     start = time.monotonic()
-    run([str(cli), "new", "first-login", "--experimental-oidc-runtime-path", str(runtime)], work)
+    run([str(cli), "doctor", "--experimental-oidc"], work)
+    run([str(cli), "new", "first-login", "--experimental-oidc"], work)
     scaffold = time.monotonic() - start
+    run([str(cli), "doctor"], project)
+    missing = subprocess.run([str(cli), "doctor"], cwd=project, env={**env, "PATH": ""}, capture_output=True, text=True)
+    if missing.returncode == 0 or "[missing] rustup on PATH" not in missing.stdout or "Install Rust using rustup" not in missing.stdout:
+        raise RuntimeError("Doctor did not diagnose missing prerequisites")
     # Audit the generated project, not just the bridge's own lockfile.
     tree = subprocess.check_output(["cargo", "tree", "--locked", "-e", "all"], cwd=project, env=env, text=True)
     if re.search(r"(^|[\s])chrono v[0-9]", tree):
@@ -142,6 +146,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                         if len(tab_ids) != 1 or live_path.stat().st_mode & 0o077:
                             raise RuntimeError("Live Inspector changed tab or lost private permissions")
                     live_check("No completed events recorded yet.")
+                login_started = time.monotonic()
                 browser = subprocess.run(
                     [chrome, "--headless", "--no-sandbox", "--disable-gpu",
                      "--disable-dev-shm-usage", "--disable-background-networking",
@@ -162,7 +167,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                     reason = re.search(r'data-reason="([^"]*)"', browser.stdout)
                     raise RuntimeError("Browser did not verify synthetic login: " +
                                        (reason.group(1) if reason else "no verification marker"))
-                warm = time.monotonic() - start
+                warm = time.monotonic() - login_started
                 trace = subprocess.check_output([str(cli), "inspect"], cwd=project, env=env, text=True)
                 def ids(step, outcome):
                     return set(re.findall(rf"operation (\d+): {step} — {outcome} \(", trace))
@@ -316,6 +321,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     print(f"CLI build: {cli_build:.1f}s; scaffold: {scaffold:.1f}s; "
           f"{build_kind} application build: {compile_seconds:.1f}s; "
           f"warm startup: {startup:.1f}s; warm browser login: {warm:.1f}s")
+    print(f"Sum of measured build/scaffold/startup/browser stages: {cli_build + scaffold + compile_seconds + startup + warm:.1f}s (excludes audits, doctor, test and clippy; not human onboarding or clean-machine install).")
     print("Generated starter: independent browser verification and replay denial passed.")
 
     # Edit only the generated developer-owned application; no change to the runtime or browser.

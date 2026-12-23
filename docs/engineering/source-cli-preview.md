@@ -36,6 +36,31 @@ the toolchain already installed. No claim about time to first verified OIDC logi
 A general project registry, released dependency, real OIDC adapter, HTTP server,
 hot reload, persisted trace, and clean-machine OIDC timing remain gated.
 
+## Experimental local OIDC quickstart
+
+With Linux x86_64, Git, the pinned Rust toolchain (rustup), Linux build-essential
+tools and a browser installed, install the CLI from a trusted source checkout
+as above. This is the explicitly opted-in experimental OIDC bridge, not the
+default synthetic CLI or an approved production engine. The CLI contains the
+local checkout path and does not download a release.
+
+```sh
+forma doctor --experimental-oidc  # Optional read-only prerequisite check
+forma new first-login --experimental-oidc
+cd first-login
+forma dev
+```
+
+Open the loopback URL printed by the runtime. No Docker, database, external
+identity provider, cloud account or signing-key setup is needed in this local
+synthetic experiment. Cargo may need network access for the initial dependency
+resolution/build. The former explicit `--experimental-oidc-runtime-path PATH`
+flag is still supported. `forma doctor` automatically recognizes an experimental
+generated app and checks required generated files. Doctor checks executable
+presence and installed Rust toolchain, not compiler/linker functionality,
+registry access, dependency policy or release readiness. It never runs Cargo or
+installs prerequisites; missing checks exit nonzero with actionable next steps.
+
 ## Experimental OIDC visual Inspector
 
 For the opt-in generated native OIDC project, start the app and complete a
