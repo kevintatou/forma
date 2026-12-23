@@ -40,13 +40,13 @@ fn random_handle() -> Option<String> {
     (value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())).then(|| value.to_owned())
 }
 
-fn exact_header(headers: &HeaderMap, name: header::HeaderName, expected: &str) -> bool {
+pub(super) fn exact_header(headers: &HeaderMap, name: header::HeaderName, expected: &str) -> bool {
     let all = headers.get_all(name);
     let mut values = all.iter();
     values.next().and_then(|v| v.to_str().ok()) == Some(expected) && values.next().is_none()
 }
 
-fn own_host(headers: &HeaderMap, issuer: &str) -> bool {
+pub(super) fn own_host(headers: &HeaderMap, issuer: &str) -> bool {
     issuer
         .strip_prefix("http://")
         .is_some_and(|host| exact_header(headers, header::HOST, host))

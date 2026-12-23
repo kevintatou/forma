@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Forma local sign-in</title><style>body{max-width:34rem;margin:10vh auto;padding:24px;font:18px/1.6 system-ui,sans-serif;color:#191720;background:#faf9f6}h1{font-size:42px;letter-spacing:-.05em;line-height:1.1}button{background:#191720;color:#fff;border:0;border-radius:32px;padding:14px 24px;font:inherit;cursor:pointer}small{color:#655f70}a{color:inherit}</style>
-<body data-result="pending">
+<body data-result="pending" data-mode="resumable">
 <small>Forma · Local-only development preview</small><h1>Sign in with Forma.</h1><p id="status">This journey uses a synthetic identity. No credentials required.</p><button id="start" type="button" hidden>Start sign-in</button><p><a href="/">Start over</a></p>
 <script>
 (async () => {
@@ -9,6 +9,7 @@
     const random = () => encode(crypto.getRandomValues(new Uint8Array(32)));
     const b64 = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(s.length/4)*4,'=')), c => c.charCodeAt(0));
     const obj = s => JSON.parse(new TextDecoder().decode(b64(s)));
+    const resumable = document.body.dataset.mode === 'resumable';
     const client = 'native-demo';
     const redirect = location.origin + '/callback';
     const m = await fetch('/.well-known/openid-configuration').then(r => r.json());
@@ -51,7 +52,7 @@
         const start = document.getElementById('start');
         start.hidden = false;
         const automatic = new URLSearchParams(location.search).get('auto') === '1';
-        if (automatic) sessionStorage.setItem('auto-journey', '1');
+        if (automatic && resumable) sessionStorage.setItem('auto-journey', '1');
         else sessionStorage.removeItem('auto-journey');
         sessionStorage.removeItem('previous-csrf');
         sessionStorage.removeItem('journey-stage');
@@ -102,7 +103,7 @@
     assert(await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,b64(s),new TextEncoder().encode(h+'.'+p)), 'signature');
     const now = Math.floor(Date.now()/1000);
     assert(claims.iss === m.issuer && (claims.aud === client || (Array.isArray(claims.aud) && claims.aud.length === 1 && claims.aud[0] === client))
-        && claims.sub === 'mock-external-user' && claims.nonce === saved.nonce
+        && claims.sub === (resumable ? 'mock-external-user' : 'native-synthetic-user') && claims.nonce === saved.nonce
         && Number.isInteger(claims.exp) && claims.exp > now && Number.isInteger(claims.iat), 'claims');
     assert(claims.display_tier === 'gold' && !Object.hasOwn(claims, 'membership'), 'ID token claim separation');
     const [ah,ap,signature] = t.access_token.split('.');
@@ -112,8 +113,8 @@
     assert(accessClaims.membership === 'gold' && !Object.hasOwn(accessClaims, 'display_tier'), 'access token claim separation');
     const replay = await fetch(m.token_endpoint, {method:'POST',body:params});
     assert(replay.status === 400 && (await replay.json()).error === 'invalid_grant', 'replay');
-    document.getElementById('status').textContent = 'Resumed synthetic identity and separated custom claims verified using browser Web Crypto.';
-    document.body.dataset.journey = 'resumed';
+    document.getElementById('status').textContent = 'Synthetic identity and separated custom claims verified using browser Web Crypto.';
+    document.body.dataset.journey = resumable ? 'resumed' : 'direct';
     document.body.dataset.result = 'verified';
 })().catch(err => {
     document.getElementById('status').textContent = 'Synthetic sign-in failed.';

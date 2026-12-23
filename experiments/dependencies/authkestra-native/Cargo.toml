@@ -7,20 +7,13 @@ license = "Apache-2.0"
 
 [workspace]
 
-[dev-dependencies]
+[dependencies]
 forma = { version = "=0.1.0", path = "../../../crates/forma" }
-# Pinned to a commit (not a branch) on Kevin's reviewed fork for
-# reproducibility. This commit carries the reviewed fixes for
-# RUSTSEC-2026-0543 (chrono unmaintained, first-party usage migrated to
-# `time`) and RUSTSEC-2023-0071 (RSA Marvin Attack, runtime dependency
-# upgraded to 0.10 in authkestra-engine), plus the pre-sign claims
-# extension (CompositeOpStore::with_pre_sign_hook) rebased on top of
-# those fixes so this experiment does not have to choose between the
-# CVE fixes and the feature. See #52 (closed) and #56 for the remaining
-# pre-existing/unrelated advisory gaps on this fork, suppressed via this
-# repo's deny.toml.
-authkestra-op = { version = "=0.16.1", git = "https://github.com/kevintatou/authkestra", rev = "7c4f1ba1606d5151101e86f3e72aa5255ccc6d03" }
-authkestra-engine = { version = "=0.16.1", git = "https://github.com/kevintatou/authkestra", rev = "7c4f1ba1606d5151101e86f3e72aa5255ccc6d03", features = ["memory"] }
+# Draft evaluation only: signed combination of upstream migration #472 and
+# pre-sign hook #473. Both remain upstream review items. Main is not changed
+# by this draft and promotion requires exact signed revision qualification.
+authkestra-op = { version = "=0.16.3", git = "https://github.com/kevintatou/authkestra", rev = "65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8" }
+authkestra-engine = { version = "=0.16.3", git = "https://github.com/kevintatou/authkestra", rev = "65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8", features = ["memory"] }
 jsonwebtoken = { version = "=12.0.0", features = ["rust_crypto"] }
 serde_json = "=1.0.157"
 tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "time", "net", "sync"] }

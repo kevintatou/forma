@@ -299,6 +299,15 @@ async fn authorization<A: SyntheticAuthentication>(
     if host.resumable {
         return transport::begin(&mut host, &headers, req).await;
     }
+    if !transport::own_host(&headers, &host.config.issuer)
+        || !transport::exact_header(
+            &headers,
+            header::HeaderName::from_static("sec-fetch-site"),
+            "same-origin",
+        )
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let Host {
         app, config, store, ..
     } = &mut *host;
@@ -330,8 +339,15 @@ async fn token<A: SyntheticAuthentication>(
     res
 }
 
-async fn page() -> Response {
-    let mut res = Html(include_str!("../../tests/browser.html")).into_response();
+async fn page<A: SyntheticAuthentication>(State(host): State<Shared<A>>) -> Response {
+    let host = host.lock().await;
+    let page = include_str!("../../tests/browser.html");
+    let page = if host.resumable {
+        page.to_owned()
+    } else {
+        page.replace("data-mode=\"resumable\"", "data-mode=\"direct\"")
+    };
+    let mut res = Html(page).into_response();
     res.headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     res.headers_mut()
@@ -345,6 +361,29 @@ pub(crate) async fn router<A: SyntheticAuthentication + 'static>(
     resumable: bool,
 ) -> Router {
     let (config, store, tokens) = engine_at(&app, issuer).await;
+    host_router(app, config, store, tokens, resumable)
+}
+
+pub(crate) async fn router_with_provider<
+    A: SyntheticAuthentication + 'static,
+    E: SyntheticGrantEnrichment + 'static,
+>(
+    app: LocalApplication<A>,
+    issuer: &str,
+    resumable: bool,
+    provider: E,
+) -> Router {
+    let (config, store, tokens) = engine_at_with_provider(&app, issuer, provider).await;
+    host_router(app, config, store, tokens, resumable)
+}
+
+fn host_router<A: SyntheticAuthentication + 'static>(
+    app: LocalApplication<A>,
+    config: OpConfig,
+    store: Box<dyn OpStore>,
+    tokens: TokenManager,
+    resumable: bool,
+) -> Router {
     let host = Arc::new(Mutex::new(Host {
         app,
         config,
@@ -355,8 +394,8 @@ pub(crate) async fn router<A: SyntheticAuthentication + 'static>(
         checkpoints: SyntheticJourneyStore::new(),
     }));
     Router::new()
-        .route("/", get(page))
-        .route("/callback", get(page))
+        .route("/", get(page::<A>))
+        .route("/callback", get(page::<A>))
         .route("/.well-known/openid-configuration", get(discovery::<A>))
         .route("/jwks.json", get(jwks::<A>))
         .route("/authorize", get(authorization::<A>))

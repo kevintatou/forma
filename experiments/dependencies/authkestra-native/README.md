@@ -17,3 +17,29 @@ Open the printed loopback URL and select **Start sign-in**. No real credentials 
 `SyntheticGrantEnrichment` receives an immutable native context containing the registered client, synthetic identity and validated granted scopes. The engine invokes it only after code and PKCE validation, before signing. It neither re-authenticates nor caches claims by user/client. The private adapter authorizes every proposed claim against one fixture client, profile scope, distinct access/ID destinations, a 64-byte text value limit and 500 ms async deadline. Errors reject issuance; no token remint. A timeout is cooperative, not isolation of blocking code.
 
 The native demo proposes `membership=gold` in the access token and `display_tier=gold` in the ID token. Tests exercise signature verification and separation, omission without profile scope, no provider calls for wrong PKCE/replay, protected and wrong-target claims, missing scope, oversize values, errors and timeout. Browser verifies both signatures and claim separation. This is **not** a production claim policy. Refresh, other grant types, arbitrary real providers and the complete security policy remain out of scope.
+
+## Developer-owned CLI integration (experimental)
+
+The source CLI can explicitly scaffold the isolated local bridge:
+```sh
+cargo build --locked -p forma --bin forma
+/path/to/forma/target/debug/forma new my-identity-app --experimental-oidc-runtime-path /path/to/forma/experiments/dependencies/authkestra-native
+cd my-identity-app
+/path/to/forma/target/debug/forma dev
+```
+The generated app owns the synthetic authentication component, client registration and
+pre-sign claim callback. The runtime keeps engine types private and binds only a random
+IPv4 loopback port. The fixed browser fixture independently checks discovery, PKCE,
+issuer/audience/nonce, token signatures, claim targets and replay. The direct application
+flow is distinct from the existing resumable mock demo; Inspector and general provider
+composition are not yet integrated. Generated sample code is Apache-2.0; applications
+may choose their own licensing as appropriate.
+
+Run `python3 scripts/smoke_experimental_oidc.py` from the Forma checkout with the
+pinned Rust toolchain, OpenSSL, Chrome/Chromium and cargo-deny installed. It creates a
+fresh project, audits its actual resolved graph with no advisory exceptions, compiles,
+runs component tests and Clippy, launches `forma dev` and verifies the browser outcome.
+It reports cold-target compilation separately from warm startup and login; a cached
+retest can use `--reuse-target PATH`. No default engine promotion, released CLI or
+production readiness is implied. The current checked-in engine pin remains experimental
+and may fail strict audit until a signed, qualified replacement is approved.
