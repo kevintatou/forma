@@ -7,7 +7,7 @@ Approved = workshop decision recorded. Planned = linked technical issue with acc
 Each technical issue names requirement IDs, dependencies, deliverables, negative tests and scope. PRs reference issues and IDs, document test commands and results, and update evidence. Verification requires independent review of the test mapping and CI run. Archive an OpenSpec change only after its full scope is implemented and verified using official OpenSpec tooling; preserve traceability.
 
 ## Tracking
-Run python3 scripts/progress.py from repository root. CI publishes a job summary for each push and pull request. Approval counts come from the capability map and IDs from active/canonical specs. Evidence records are explicit reviewed metadata, not automated proof of a passing remote check. Until evidence integration is built, the dashboard reports recorded evidence only and must not be used as a release gate. Release gate requires independently checking linked PR, CI, revision and release. No evidence is recorded for existing requirements yet.
+Run python3 scripts/progress.py from repository root. CI publishes a job summary for each push and pull request. Approval counts come from the capability map and IDs from active/canonical specs. Evidence records are explicit reviewed metadata, not automated proof of a passing remote check. Until evidence integration is built, the dashboard reports recorded evidence only and must not be used as a release gate. Release gate requires independently checking linked PR, CI, revision and release. Planning references link approved requirements to technical issues; implementation, verification and release references remain separate.
 
 Python is chosen solely for dependency-free repository tooling, not as the Forma runtime language.
 
