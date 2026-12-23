@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     run(["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"], project)
     if subprocess.run([str(cli), "inspect"], cwd=project, env=env,
                       capture_output=True).returncode == 0:
-        raise SystemExit("Experimental inspector must fail explicitly until integrated")
+        raise SystemExit("Inspector must fail explicitly before a trace exists")
     def verify_login(expected_tier, should_pass=True):
         attempt = expected_tier if should_pass else "mismatch-" + expected_tier
         with (work / f"dev-{attempt}.log").open("w+") as log:
@@ -100,6 +100,23 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                     raise RuntimeError("Browser did not verify synthetic login: " +
                                        (reason.group(1) if reason else "no verification marker"))
                 warm = time.monotonic() - start
+                trace = subprocess.check_output([str(cli), "inspect"], cwd=project, env=env, text=True)
+                def ids(step, outcome):
+                    return set(re.findall(rf"operation (\d+): {step} — {outcome} \(", trace))
+                auth = ids("authentication", "accepted") & ids("authorization redirect", "returned")
+                exchange = ids("pre-sign enrichment", "accepted") & ids("token exchange", "accepted")
+                replay = ids("token exchange", "rejected")
+                if not auth or not exchange or not replay or exchange & replay or auth & exchange:
+                    raise RuntimeError("Inspector did not reflect the observed authorization, signing and replay operations")
+                files = sorted((project / ".forma-preview").glob("run-*.events"))
+                if not files:
+                    raise RuntimeError("Missing observed Inspector trace")
+                raw = files[-1].read_text()
+                if any(not re.fullmatch(r"[0-9]+ (authentication|authorization_redirect|pre_sign_enrichment|token_exchange) (accepted|rejected|returned) [0-9]+", line) for line in raw.splitlines()):
+                    raise RuntimeError("Unexpected data in Inspector storage")
+                if files[-1].stat().st_mode & 0o077:
+                    raise RuntimeError("Inspector file is not private")
+                print("Inspector: observed operations, pre-sign decision and replay denial verified; fixed-schema storage only.")
                 print(f"Verified signed tier {expected_tier}: startup {startup:.1f}s; browser login {warm:.1f}s")
                 return startup, warm
             finally:
@@ -129,3 +146,13 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     verify_login("silver")
     verify_login("gold", should_pass=False)
     print("Developer-edited claim verified: gold to silver in both separately signed tokens.")
+
+    # The local reader never echoes corrupt or free-form trace data.
+    latest = sorted((project / ".forma-preview").glob("run-*.events"))[-1]
+    sentinel = "PRIVATE_SENTINEL_NOT_ALLOWED"
+    with latest.open("a") as log:
+        log.write(f"1 authentication {sentinel} 0\n")
+    malformed = subprocess.run([str(cli), "inspect"], cwd=project, env=env, capture_output=True, text=True)
+    if malformed.returncode == 0 or sentinel in malformed.stdout + malformed.stderr:
+        raise RuntimeError("Malformed Inspector record was accepted or disclosed")
+    print("Inspector rejected malformed trace without disclosing its contents.")

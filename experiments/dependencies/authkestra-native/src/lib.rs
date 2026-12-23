@@ -50,7 +50,21 @@ where
             if client.redirect().as_str() != format!("{issuer}/callback") {
                 return Err("register the exact local /callback address".into());
             }
-            let router = support::router_with_provider(app, &issuer, false, enrichment).await;
+            let trace = match std::env::current_dir() {
+                Ok(project) if project.join(".forma-experimental-oidc").is_file() => {
+                    match forma::preview_inspector::PreviewTrace::create(&project) {
+                        Ok(trace) => Some(trace),
+                        Err(_) => {
+                            eprintln!(
+                                "Local Inspector trace unavailable; continuing synthetic sign-in."
+                            );
+                            None
+                        }
+                    }
+                }
+                _ => None,
+            };
+            let router = support::router_with_trace(app, &issuer, enrichment, trace).await;
             serve(listener, router, &issuer).await
         })
 }
