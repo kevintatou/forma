@@ -108,11 +108,14 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                 replay = ids("token exchange", "rejected")
                 if not auth or not exchange or not replay or exchange & replay or auth & exchange:
                     raise RuntimeError("Inspector did not reflect the observed authorization, signing and replay operations")
+                links = re.findall(r"journey (\d+): operation (\d+) \+ operation (\d+) \(verified exchange\)", trace)
+                if len(links) != 1 or links[0][0] != links[0][1] or links[0][1] not in auth or links[0][2] not in exchange or links[0][2] in replay:
+                    raise RuntimeError("Inspector did not link only the successful code exchange")
                 files = sorted((project / ".forma-preview").glob("run-*.events"))
                 if not files:
                     raise RuntimeError("Missing observed Inspector trace")
                 raw = files[-1].read_text()
-                if any(not re.fullmatch(r"[0-9]+ (authentication|authorization_redirect|pre_sign_enrichment|token_exchange) (accepted|rejected|returned) [0-9]+", line) for line in raw.splitlines()):
+                if any(not re.fullmatch(r"(?:[0-9]+ (authentication|authorization_redirect|pre_sign_enrichment|token_exchange) (accepted|rejected|returned) [0-9]+|link [0-9]+ [0-9]+)", line) for line in raw.splitlines()):
                     raise RuntimeError("Unexpected data in Inspector storage")
                 if files[-1].stat().st_mode & 0o077:
                     raise RuntimeError("Inspector file is not private")
@@ -126,12 +129,14 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                      "--no-first-run", "--no-default-browser-check", "--dump-dom",
                      f"--user-data-dir={work / ('inspector-' + attempt)}", snapshot.as_uri()],
                     capture_output=True, text=True, timeout=30, check=True, env=env).stdout
-                if (view.count("<details>") != len(raw.splitlines()) or
+                if (view.count("<details>") != sum(not line.startswith("link ") for line in raw.splitlines()) or
                         'class="outcome rejected">rejected' not in view or
                         'class="step">pre-sign enrichment' not in view or
+                        f'aria-label="Journey {links[0][0]}"' not in view or
+                        not any(f'aria-label="Operation {op} · unlinked"' in view for op in replay) or
                         "default-src 'none'" not in view or "<script" in view):
                     raise RuntimeError("Visual Inspector did not render all observed safe events")
-                print("Visual Inspector: browser rendered the private snapshot with all observed events.")
+                print("Visual Inspector: browser rendered the verified journey and independent replay rejection.")
                 print("Inspector: observed operations, pre-sign decision and replay denial verified; fixed-schema storage only.")
                 print(f"Verified signed tier {expected_tier}: startup {startup:.1f}s; browser login {warm:.1f}s")
                 return startup, warm

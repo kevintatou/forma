@@ -117,6 +117,21 @@ impl PreviewTrace {
         id
     }
 
+    /// Record a proven association between completed authorization and exchange operations.
+    /// The caller must have verified the successful code exchange; no code enters this sink.
+    pub fn link_successful_exchange(&self, authorization: u64, exchange: u64) {
+        let Ok(mut state) = self.0.lock() else { return };
+        if state.events >= MAX_EVENTS || authorization == 0 || authorization >= exchange {
+            return;
+        }
+        let line = format!("link {authorization} {exchange}\n");
+        if state.file.write_all(line.as_bytes()).is_err() {
+            state.events = MAX_EVENTS;
+        } else {
+            state.events += 1;
+        }
+    }
+
     /// Only closed-schema metadata can enter the file. Bounded and fail-soft.
     /// This synchronous sink is a local preview fixture, not production telemetry.
     pub fn record(
@@ -164,19 +179,55 @@ fn valid_name(name: &str) -> bool {
 #[derive(Debug)]
 struct Event {
     operation: u64,
+    journey: Option<u64>,
     step: &'static str,
     outcome: &'static str,
     millis: u64,
 }
 
 fn parse(data: &str) -> io::Result<Vec<Event>> {
-    let mut events = Vec::new();
+    let mut events: Vec<Event> = Vec::new();
+    let mut count = 0;
     for line in data.split_inclusive('\n') {
         // A live writer may not have finished its final record yet.
         if !line.ends_with('\n') {
             break;
         }
         let fields: Vec<_> = line.split_ascii_whitespace().collect();
+        count += 1;
+        if count > MAX_EVENTS {
+            return Err(io::Error::other("invalid preview trace bounds"));
+        }
+        if let ["link", authorization, exchange] = fields.as_slice() {
+            let authorization = authorization.parse::<u64>().map_err(io::Error::other)?;
+            let exchange = exchange.parse::<u64>().map_err(io::Error::other)?;
+            // A link is only valid after both operations were observed, with one
+            // successful token exchange and no prior link for either operation.
+            let has = |id, step, outcome| {
+                events
+                    .iter()
+                    .any(|e| e.operation == id && e.step == step && e.outcome == outcome)
+            };
+            if authorization == 0
+                || authorization >= exchange
+                || !has(authorization, "authentication", "accepted")
+                || !has(authorization, "authorization redirect", "returned")
+                || !has(exchange, "pre-sign enrichment", "accepted")
+                || !has(exchange, "token exchange", "accepted")
+                || events.iter().any(|e| {
+                    (e.operation == authorization || e.operation == exchange)
+                        && (e.journey.is_some() || e.outcome == "rejected")
+                })
+            {
+                return Err(io::Error::other("invalid preview journey link"));
+            }
+            for event in &mut events {
+                if event.operation == authorization || event.operation == exchange {
+                    event.journey = Some(authorization);
+                }
+            }
+            continue;
+        }
         if fields.len() != 4 {
             return Err(io::Error::other("invalid preview trace record"));
         }
@@ -195,11 +246,16 @@ fn parse(data: &str) -> io::Result<Vec<Event>> {
             "returned" => "returned",
             _ => return Err(io::Error::other("invalid preview trace outcome")),
         };
-        if events.len() >= MAX_EVENTS || id == 0 {
+        if id == 0
+            || events
+                .iter()
+                .any(|e| e.operation == id && e.journey.is_some())
+        {
             return Err(io::Error::other("invalid preview trace bounds"));
         }
         events.push(Event {
             operation: id,
+            journey: None,
             step,
             outcome,
             millis,
@@ -209,12 +265,25 @@ fn parse(data: &str) -> io::Result<Vec<Event>> {
 }
 
 fn render(events: &[Event]) -> String {
-    let mut output = String::from("Observed local operations (not a complete journey graph)\n");
+    let mut output = String::from(
+        "Observed local operations and verified direct-login links (not a complete journey graph)\n",
+    );
     for event in events {
         output.push_str(&format!(
             "operation {}: {} — {} ({} ms)\n",
             event.operation, event.step, event.outcome, event.millis
         ));
+    }
+    let links: std::collections::BTreeSet<_> = events
+        .iter()
+        .filter_map(|e| {
+            e.journey
+                .filter(|id| *id != e.operation)
+                .map(|id| (id, e.operation))
+        })
+        .collect();
+    for (authorization, exchange) in links {
+        output.push_str(&format!("journey {authorization}: operation {authorization} + operation {exchange} (verified exchange)\n"));
     }
     if events.is_empty() {
         output.push_str("No completed events recorded yet.\n")
@@ -268,26 +337,36 @@ pub fn inspect(project: &Path) -> io::Result<String> {
 fn render_ui(events: &[Event]) -> String {
     use std::{collections::BTreeMap, fmt::Write as _};
     let mut html = String::from(include_str!("preview_inspector_header.html"));
-    let mut operations = BTreeMap::<u64, Vec<(usize, &Event)>>::new();
+    let mut operations = BTreeMap::<(u64, bool), Vec<(usize, &Event)>>::new();
     for (index, event) in events.iter().enumerate() {
         operations
-            .entry(event.operation)
+            .entry((
+                event.journey.unwrap_or(event.operation),
+                event.journey.is_some(),
+            ))
             .or_default()
             .push((index + 1, event));
     }
     let rejected = events.iter().filter(|e| e.outcome == "rejected").count();
-    write!(html, "<section class=\"metrics\" aria-label=\"Snapshot summary\"><div><span>Operations</span><strong>{}</strong></div><div><span>Events</span><strong>{}</strong></div><div><span>Rejected events</span><strong>{rejected}</strong></div></section><h2>Observed operations</h2>", operations.len(), events.len()).expect("write to string");
+    let journeys = operations.keys().filter(|(_, linked)| *linked).count();
+    write!(html, "<section class=\"metrics\" aria-label=\"Snapshot summary\"><div><span>Verified journeys</span><strong>{journeys}</strong></div><div><span>Events</span><strong>{}</strong></div><div><span>Rejected events</span><strong>{rejected}</strong></div></section><h2>Observed journeys and operations</h2>", events.len()).expect("write to string");
     if operations.is_empty() {
         html.push_str("<p class=\"empty\">No completed events recorded yet. Run a login, then create a new snapshot.</p>");
     }
-    for (id, entries) in operations {
+    for ((id, linked), entries) in operations {
+        let label = if linked {
+            format!("Journey {id}")
+        } else {
+            format!("Operation {id} · unlinked")
+        };
+        let status = if linked { " · verified exchange" } else { "" };
         let count = entries.len();
         let noun = if count == 1 { "event" } else { "events" };
-        write!(html, "<section class=\"operation\" aria-label=\"Operation {id}\"><header><h3>Operation {id}</h3><span>{count} {noun}</span></header><ol>").expect("write to string");
+        write!(html, "<section class=\"operation\" aria-label=\"{label}\"><header><h3>{label}</h3><span>{count} {noun}{status}</span></header><ol>").expect("write to string");
         for (index, event) in entries {
             // All interpolated values are numbers or closed-schema static labels.
-            write!(html, "<li><details><summary><span class=\"dot {}\" aria-hidden=\"true\"></span><span class=\"step\">{}</span><span class=\"outcome {}\">{}</span><span class=\"duration\">{} ms</span></summary><dl><div><dt>Recorded event</dt><dd>{index}</dd></div><div><dt>Outcome</dt><dd>{}</dd></div><div><dt>Elapsed</dt><dd>{} ms</dd></div></dl></details></li>",
-                event.outcome, event.step, event.outcome, event.outcome, event.millis, event.outcome, event.millis).expect("write to string");
+            write!(html, "<li><details><summary><span class=\"dot {}\" aria-hidden=\"true\"></span><span class=\"step\">{}</span><span class=\"outcome {}\">{}</span><span class=\"duration\">{} ms</span></summary><dl><div><dt>Recorded event</dt><dd>{index}</dd></div><div><dt>Operation</dt><dd>{}</dd></div><div><dt>Outcome</dt><dd>{}</dd></div><div><dt>Elapsed</dt><dd>{} ms</dd></div></dl></details></li>",
+                event.outcome, event.step, event.outcome, event.outcome, event.millis, event.operation, event.outcome, event.millis).expect("write to string");
         }
         html.push_str("</ol></section>");
     }
@@ -411,6 +490,38 @@ mod tests {
         assert!(html.contains("default-src 'none'"));
         assert!(!html.contains("<script"));
         assert!(render_ui(&[]).contains("No completed events"));
+    }
+
+    #[test]
+    fn successful_links_group_only_verified_exchanges_and_validate_bounds() {
+        let raw = "1 authentication accepted 0\n1 authorization_redirect returned 0\n2 authentication accepted 0\n2 authorization_redirect returned 0\n3 pre_sign_enrichment accepted 1\n3 token_exchange accepted 4\nlink 2 3\n4 token_exchange rejected 0\n5 pre_sign_enrichment accepted 1\n5 token_exchange accepted 3\nlink 1 5\n";
+        let events = parse(raw).unwrap();
+        assert_eq!(
+            events.iter().find(|e| e.operation == 3).unwrap().journey,
+            Some(2)
+        );
+        assert_eq!(
+            events.iter().find(|e| e.operation == 5).unwrap().journey,
+            Some(1)
+        );
+        assert_eq!(
+            events.iter().find(|e| e.operation == 4).unwrap().journey,
+            None
+        );
+        let html = render_ui(&events);
+        assert!(html.contains("Journey 1"));
+        assert!(html.contains("Journey 2"));
+        assert!(html.contains("Operation 4 · unlinked"));
+        assert!(render(&events).contains("journey 2: operation 2 + operation 3"));
+        for bad in [
+            "link 1 3\n",
+            "link 1 4\n",
+            "link 2 3\n",
+            "link 1 SECRET\n",
+            "link 6 7\n",
+        ] {
+            assert!(parse(&format!("{raw}{bad}")).is_err());
+        }
     }
 
     #[test]

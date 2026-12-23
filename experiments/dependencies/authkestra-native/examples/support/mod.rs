@@ -32,8 +32,10 @@ use std::{
 };
 use tokio::sync::Mutex;
 
+mod correlation;
 pub(crate) mod resumable;
 mod transport;
+use correlation::{Correlation, fingerprint};
 use forma::SyntheticJourneyStore;
 use transport::WebPending;
 
@@ -43,9 +45,12 @@ use forma::preview_inspector::{PreviewOutcome, PreviewStep, PreviewTrace};
 
 tokio::task_local! { static OBSERVED_OPERATION: (PreviewTrace, u64); }
 
-async fn observe<T>(trace: Option<PreviewTrace>, future: impl Future<Output = T>) -> T {
+async fn observe<T>(
+    trace: Option<PreviewTrace>,
+    operation: u64,
+    future: impl Future<Output = T>,
+) -> T {
     if let Some(trace) = trace {
-        let operation = trace.operation();
         OBSERVED_OPERATION.scope((trace, operation), future).await
     } else {
         future.await
@@ -330,6 +335,7 @@ struct Host<A> {
     tokens: TokenManager,
     resumable: bool,
     trace: Option<PreviewTrace>,
+    correlation: Correlation,
     pending: HashMap<String, WebPending>,
     checkpoints: SyntheticJourneyStore<bool>,
 }
@@ -374,10 +380,27 @@ async fn authorization<A: SyntheticAuthentication>(
         config,
         store,
         trace,
+        correlation,
         ..
     } = &mut *host;
-    match observe(trace.clone(), authorize(app, req, config, store.as_mut())).await {
-        Ok(AuthorizeOutcome::Redirect(url)) => Redirect::to(&url).into_response(),
+    let operation = trace.as_ref().map_or(0, PreviewTrace::operation);
+    match observe(
+        trace.clone(),
+        operation,
+        authorize(app, req, config, store.as_mut()),
+    )
+    .await
+    {
+        Ok(AuthorizeOutcome::Redirect(url)) => {
+            if operation != 0 {
+                correlation.issued(
+                    &url,
+                    operation,
+                    Duration::from_secs(config.authorization_code_ttl_secs.max(0) as u64),
+                );
+            }
+            Redirect::to(&url).into_response()
+        }
         _ => StatusCode::BAD_REQUEST.into_response(),
     }
 }
@@ -392,9 +415,16 @@ async fn token<A: SyntheticAuthentication>(
         store,
         tokens,
         trace,
+        correlation,
         ..
     } = &mut *host;
-    let result = observe(trace.clone(), async {
+    let operation = trace.as_ref().map_or(0, PreviewTrace::operation);
+    let key = if operation != 0 && req.grant_type == "authorization_code" {
+        req.code.as_deref().and_then(fingerprint)
+    } else {
+        None
+    };
+    let result = observe(trace.clone(), operation, async {
         let started = Instant::now();
         let result = handle_token(req, None, config, store.as_mut(), tokens).await;
         record(
@@ -409,6 +439,13 @@ async fn token<A: SyntheticAuthentication>(
         result
     })
     .await;
+    if result.is_ok()
+        && let Some(key) = key
+        && let Some(authorization) = correlation.accepted(key)
+        && let Some(trace) = trace
+    {
+        trace.link_successful_exchange(authorization, operation);
+    }
     let mut res = match result {
         Ok(tokens) => Json(tokens).into_response(),
         Err(err) => (StatusCode::BAD_REQUEST, Json(err)).into_response(),
@@ -489,6 +526,7 @@ fn host_router<A: SyntheticAuthentication + 'static>(
         tokens,
         resumable,
         trace,
+        correlation: Correlation::default(),
         pending: HashMap::new(),
         checkpoints: SyntheticJourneyStore::new(),
     }));
