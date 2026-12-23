@@ -11,7 +11,7 @@ Six of twelve approved as of Workshop 06. Remaining workshops can continue after
 - v0.0.1 walking skeleton: local synthetic identity, one registered client, authorization code with PKCE and verifiable token, repeatable test. Local-only; no real users or production secrets.
 - v0.1.0 developer alpha: Rust SDK, custom auth and claims, reusable components, local tests and basic redacted inspector.
 - v0.2.0 advanced alpha: bounded cross-language component prototype (proposed), durable external journeys, hot reload, safe replay, regression generation and comparative DX evidence.
-- v0.5.0 beta: Java SDK candidate subject to security and compatibility gates, persistent storage, external signing, portable deployment, operations, security and conformance evidence.
+- v0.5.0 beta: Java SDK candidate subject to security and compatibility gates, persistent storage, external signing, portable deployment, operations, security and conformance evidence; complete OSS login kit (ready-made UI, composable web components and headless interactions), subject to reviewed scope and verified security gates.
 - v1.0.0 production: stable contracts, independent security review, migration and supported profiles.
 
 ## Gates
@@ -28,3 +28,13 @@ Rust-only first preview; Java prioritized as second SDK for actual identity busi
 
 ## Engineering workshop status
 EW01–05 agreed in principle; EW03–05 documented for PR review. Six of twelve alpha product workshops approved; 07 in progress. Start isolated dependency experiments after engineering review. [Execution order](engineering/preview-execution-order.md).
+
+## Post-alpha and beta: complete identity application kit
+
+See [#80](https://github.com/kevintatou/forma/issues/80). After the first Rust SDK and verified alpha, define a backend-authoritative, versioned authentication interaction contract, then deliver three interchangeable experiences:
+
+- **Forma UI:** ready-made, accessible, customizable login and account journeys that can run with self-hosted Forma.
+- **Composable UI:** reusable web components and typed client SDK (TypeScript/React candidate; framework-neutral protocol). Cover registration, sign-in, MFA, passkeys, recovery, external e-ID, waiting/cancellation and approved alternative methods as the corresponding backend features become verified.
+- **Forma Headless:** documented interaction API for developer-owned web or native interfaces; distinct from the Java business-component SDK and normal OAuth/OIDC relying-party integration.
+
+Each path must use the same backend flow, state, security enforcement and assurance policy. No duplicated frontend authentication logic or cloud account requirement. Include independent security, accessibility, localization, UX and end-to-end testing with synthetic identities, runnable examples and measured DX. Sequence resilient identity (#78) and wallet interoperability (#79) independently; do not make those future capabilities or any UI work a first-alpha gate. Beta scope and technologies remain planning targets pending workshop/ADR and verification, not promises of current availability.
