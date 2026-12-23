@@ -161,9 +161,16 @@ fn valid_name(name: &str) -> bool {
         && pid.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn render(data: &str) -> io::Result<String> {
-    let mut output = String::from("Observed local operations (not a complete journey graph)\n");
-    let mut count = 0;
+#[derive(Debug)]
+struct Event {
+    operation: u64,
+    step: &'static str,
+    outcome: &'static str,
+    millis: u64,
+}
+
+fn parse(data: &str) -> io::Result<Vec<Event>> {
+    let mut events = Vec::new();
     for line in data.split_inclusive('\n') {
         // A live writer may not have finished its final record yet.
         if !line.ends_with('\n') {
@@ -188,22 +195,34 @@ fn render(data: &str) -> io::Result<String> {
             "returned" => "returned",
             _ => return Err(io::Error::other("invalid preview trace outcome")),
         };
-        count += 1;
-        if count > MAX_EVENTS || id == 0 {
+        if events.len() >= MAX_EVENTS || id == 0 {
             return Err(io::Error::other("invalid preview trace bounds"));
         }
-        output.push_str(&format!(
-            "operation {id}: {step} — {outcome} ({millis} ms)\n"
-        ));
+        events.push(Event {
+            operation: id,
+            step,
+            outcome,
+            millis,
+        });
     }
-    if count == 0 {
-        output.push_str("No completed events recorded yet.\n")
-    }
-    Ok(output)
+    Ok(events)
 }
 
-/// Read the latest local run's bounded, validated event snapshot.
-pub fn inspect(project: &Path) -> io::Result<String> {
+fn render(events: &[Event]) -> String {
+    let mut output = String::from("Observed local operations (not a complete journey graph)\n");
+    for event in events {
+        output.push_str(&format!(
+            "operation {}: {} — {} ({} ms)\n",
+            event.operation, event.step, event.outcome, event.millis
+        ));
+    }
+    if events.is_empty() {
+        output.push_str("No completed events recorded yet.\n")
+    }
+    output
+}
+
+fn read_events(project: &Path) -> io::Result<Vec<Event>> {
     let directory = directory(project);
     if !directory.exists() {
         return Err(io::Error::other("start forma dev first"));
@@ -238,7 +257,65 @@ pub fn inspect(project: &Path) -> io::Result<String> {
     if data.len() as u64 > MAX_FILE_BYTES {
         return Err(io::Error::other("preview trace exceeds bounds"));
     }
-    render(&data)
+    parse(&data)
+}
+
+/// Read the latest local run's bounded, validated event snapshot.
+pub fn inspect(project: &Path) -> io::Result<String> {
+    Ok(render(&read_events(project)?))
+}
+
+fn render_ui(events: &[Event]) -> String {
+    use std::{collections::BTreeMap, fmt::Write as _};
+    let mut html = String::from(include_str!("preview_inspector_header.html"));
+    let mut operations = BTreeMap::<u64, Vec<(usize, &Event)>>::new();
+    for (index, event) in events.iter().enumerate() {
+        operations
+            .entry(event.operation)
+            .or_default()
+            .push((index + 1, event));
+    }
+    let rejected = events.iter().filter(|e| e.outcome == "rejected").count();
+    write!(html, "<section class=\"metrics\" aria-label=\"Snapshot summary\"><div><span>Operations</span><strong>{}</strong></div><div><span>Events</span><strong>{}</strong></div><div><span>Rejected events</span><strong>{rejected}</strong></div></section><h2>Observed operations</h2>", operations.len(), events.len()).expect("write to string");
+    if operations.is_empty() {
+        html.push_str("<p class=\"empty\">No completed events recorded yet. Run a login, then create a new snapshot.</p>");
+    }
+    for (id, entries) in operations {
+        let count = entries.len();
+        let noun = if count == 1 { "event" } else { "events" };
+        write!(html, "<section class=\"operation\" aria-label=\"Operation {id}\"><header><h3>Operation {id}</h3><span>{count} {noun}</span></header><ol>").expect("write to string");
+        for (index, event) in entries {
+            // All interpolated values are numbers or closed-schema static labels.
+            write!(html, "<li><details><summary><span class=\"dot {}\" aria-hidden=\"true\"></span><span class=\"step\">{}</span><span class=\"outcome {}\">{}</span><span class=\"duration\">{} ms</span></summary><dl><div><dt>Recorded event</dt><dd>{index}</dd></div><div><dt>Outcome</dt><dd>{}</dd></div><div><dt>Elapsed</dt><dd>{} ms</dd></div></dl></details></li>",
+                event.outcome, event.step, event.outcome, event.outcome, event.millis, event.outcome, event.millis).expect("write to string");
+        }
+        html.push_str("</ol></section>");
+    }
+    html.push_str("</main></body></html>");
+    html
+}
+
+/// Export a private, self-contained, read-only snapshot. No HTTP listener or scripts.
+/// A fresh file is created for each export; existing snapshots are not overwritten.
+pub fn inspect_ui(project: &Path) -> io::Result<PathBuf> {
+    let events = read_events(project)?;
+    let dir = directory(project);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let path = dir.join(format!("inspector-{stamp:032}-{}.html", std::process::id()));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(&path)?
+        .write_all(render_ui(&events).as_bytes())?;
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -246,7 +323,8 @@ mod tests {
     use super::*;
     #[test]
     fn only_fixed_safe_schema_is_rendered() {
-        let result = render("1 authentication accepted 3\n2 token_exchange rejected 5\n").unwrap();
+        let result =
+            render(&parse("1 authentication accepted 3\n2 token_exchange rejected 5\n").unwrap());
         assert!(result.contains("operation 1: authentication — accepted (3 ms)"));
         assert!(result.contains("operation 2: token exchange — rejected (5 ms)"));
         for malformed in [
@@ -255,11 +333,10 @@ mod tests {
             "1 authentication accepted raw-token\n",
             "0 token_exchange accepted 0\n",
         ] {
-            assert!(render(malformed).is_err());
+            assert!(parse(malformed).is_err());
         }
         assert!(
-            !render("1 authentication accepted 3\n2 incomplete")
-                .unwrap()
+            !render(&parse("1 authentication accepted 3\n2 incomplete").unwrap())
                 .contains("incomplete")
         );
     }
@@ -310,10 +387,32 @@ mod tests {
             fs::read_to_string(first).unwrap().lines().count(),
             MAX_EVENTS
         );
+        let snapshot = inspect_ui(&project).unwrap();
+        assert_eq!(
+            fs::metadata(&snapshot).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        let html = fs::read_to_string(&snapshot).unwrap();
+        assert!(html.contains("token exchange"));
+        assert!(html.contains("rejected"));
+        assert!(html.contains("<details>"));
+        assert_ne!(snapshot, inspect_ui(&project).unwrap());
         drop(trace);
         drop(later);
         fs::remove_dir_all(project).unwrap();
     }
+    #[test]
+    fn visual_snapshot_groups_interleaved_operations_without_inventing_links() {
+        let html = render_ui(&parse("1 authentication accepted 0\n2 authentication accepted 1\n1 authorization_redirect returned 0\n3 token_exchange rejected 4\n").unwrap());
+        assert_eq!(html.matches("<details>").count(), 4);
+        assert!(html.contains("Operation 1"));
+        assert!(html.contains("Operation 3"));
+        assert!(html.contains("<dd>3</dd>"));
+        assert!(html.contains("default-src 'none'"));
+        assert!(!html.contains("<script"));
+        assert!(render_ui(&[]).contains("No completed events"));
+    }
+
     #[test]
     fn file_name_never_accepts_arbitrary_paths() {
         assert!(valid_name(

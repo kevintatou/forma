@@ -116,6 +116,22 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                     raise RuntimeError("Unexpected data in Inspector storage")
                 if files[-1].stat().st_mode & 0o077:
                     raise RuntimeError("Inspector file is not private")
+                snapshot = Path(subprocess.check_output([str(cli), "inspect", "--ui", "--no-open"],
+                                                        cwd=project, env=env, text=True).strip())
+                if (snapshot.parent != project / ".forma-preview" or snapshot.stat().st_mode & 0o077):
+                    raise RuntimeError("Visual Inspector snapshot is not private")
+                view = subprocess.run(
+                    [chrome, "--headless", "--no-sandbox", "--disable-gpu",
+                     "--disable-dev-shm-usage", "--disable-background-networking",
+                     "--no-first-run", "--no-default-browser-check", "--dump-dom",
+                     f"--user-data-dir={work / ('inspector-' + attempt)}", snapshot.as_uri()],
+                    capture_output=True, text=True, timeout=30, check=True, env=env).stdout
+                if (view.count("<details>") != len(raw.splitlines()) or
+                        'class="outcome rejected">rejected' not in view or
+                        'class="step">pre-sign enrichment' not in view or
+                        "default-src 'none'" not in view or "<script" in view):
+                    raise RuntimeError("Visual Inspector did not render all observed safe events")
+                print("Visual Inspector: browser rendered the private snapshot with all observed events.")
                 print("Inspector: observed operations, pre-sign decision and replay denial verified; fixed-schema storage only.")
                 print(f"Verified signed tier {expected_tier}: startup {startup:.1f}s; browser login {warm:.1f}s")
                 return startup, warm
@@ -155,4 +171,10 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     malformed = subprocess.run([str(cli), "inspect"], cwd=project, env=env, capture_output=True, text=True)
     if malformed.returncode == 0 or sentinel in malformed.stdout + malformed.stderr:
         raise RuntimeError("Malformed Inspector record was accepted or disclosed")
-    print("Inspector rejected malformed trace without disclosing its contents.")
+    before = set((project / ".forma-preview").glob("inspector-*.html"))
+    malformed_ui = subprocess.run([str(cli), "inspect", "--ui", "--no-open"], cwd=project,
+                                  env=env, capture_output=True, text=True)
+    if (malformed_ui.returncode == 0 or sentinel in malformed_ui.stdout + malformed_ui.stderr or
+            set((project / ".forma-preview").glob("inspector-*.html")) != before):
+        raise RuntimeError("Visual Inspector exported or disclosed malformed data")
+    print("Both Inspector modes rejected malformed trace without disclosing its contents.")

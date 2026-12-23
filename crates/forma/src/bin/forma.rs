@@ -11,7 +11,7 @@ const HELP: &str = "Forma source preview (synthetic identities only)\n\
     forma new NAME --experimental-oidc-runtime-path PATH\n\
     forma dev\n\
     forma test\n\
-    forma inspect\n\
+    forma inspect [--ui [--no-open]]\n\
     Run dev, test and inspect from the generated project directory.";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -147,6 +147,37 @@ fn run(args: &[String]) -> Result<()> {
                 Path::new(env!("CARGO_MANIFEST_DIR")),
                 Some(Path::new(runtime)),
             )?;
+        }
+        [command, flag, rest @ ..]
+            if command == "inspect"
+                && flag == "--ui"
+                && (rest.is_empty() || rest == ["--no-open"]) =>
+        {
+            let project = env::current_dir()?;
+            if !project.join("Cargo.toml").is_file()
+                || !project.join("Cargo.lock").is_file()
+                || !project.join(".forma-experimental-oidc").is_file()
+            {
+                return Err(
+                    "visual Inspector requires a generated experimental OIDC project".into(),
+                );
+            }
+            let path = forma::preview_inspector::inspect_ui(&project)?;
+            println!("{}", path.display());
+            if rest.is_empty() {
+                let opener = if cfg!(target_os = "macos") {
+                    "open"
+                } else {
+                    "xdg-open"
+                };
+                if !Command::new(opener)
+                    .arg(&path)
+                    .status()
+                    .is_ok_and(|status| status.success())
+                {
+                    eprintln!("Open the private snapshot path in your browser.");
+                }
+            }
         }
         [command] if matches!(command.as_str(), "dev" | "inspect" | "test") => {
             let project = env::current_dir()?;

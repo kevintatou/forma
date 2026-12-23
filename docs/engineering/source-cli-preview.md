@@ -35,3 +35,25 @@ time and enforces a 300-second budget for **synthetic source preview only**, wit
 the toolchain already installed. No claim about time to first verified OIDC login.
 A general project registry, released dependency, real OIDC adapter, HTTP server,
 hot reload, persisted trace, and clean-machine OIDC timing remain gated.
+
+## Experimental OIDC visual Inspector
+
+For the opt-in generated native OIDC project, start the app and complete a
+synthetic login. From another terminal in that project:
+
+```sh
+forma inspect --ui
+```
+
+Forma exports the latest validated local run to a private, read-only HTML
+snapshot under the ignored `.forma-preview/` directory and asks the OS to open
+it in the default browser. Use `forma inspect --ui --no-open` to print the
+snapshot path without opening a browser, including on CI. Every export is a new
+file (Unix permissions 0600); remove old snapshots and run files when no longer
+needed. The page has no script, external assets, HTTP server or credentials.
+Expand individual events for their recorded order, outcome and elapsed time.
+Operation groups are keyed by run-local operation ID, not a correlated identity
+journey; order within a group is preserved, and recorded event order is shown in
+the details. The view is a snapshot, not a live stream: re-run the command to
+refresh. Malformed input fails closed without writing or exposing a snapshot.
+The default synthetic starter and production engine selection are unchanged.
