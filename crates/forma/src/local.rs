@@ -154,11 +154,31 @@ impl LocalClient {
 #[derive(Clone, Copy)]
 pub struct SyntheticContext<'a> {
     client: &'a LocalClient,
+    observation: Option<(&'a crate::preview_inspector::PreviewTrace, u64)>,
 }
 
 impl SyntheticContext<'_> {
     pub fn client(&self) -> &LocalClient {
         self.client
+    }
+
+    pub(crate) fn without_observation(self) -> Self {
+        Self {
+            observation: None,
+            ..self
+        }
+    }
+
+    pub(crate) fn record_flow(
+        &self,
+        stage: usize,
+        phase: crate::preview_inspector::FlowPhase,
+        result: crate::preview_inspector::FlowResult,
+        elapsed: std::time::Duration,
+    ) {
+        if let Some((trace, operation)) = self.observation {
+            trace.record_component(operation, stage, phase, result, elapsed);
+        }
     }
 }
 
@@ -187,6 +207,11 @@ impl SyntheticIdentity {
 /// later SDKs are separate design work. Implementations must not use real
 /// credentials or return real identities in this synthetic contract.
 pub trait SyntheticAuthentication: Send + Sync {
+    /// Synthetic preview composition metadata. Plain components remain opaque.
+    #[doc(hidden)]
+    fn preview_flow(&self) -> Option<&[crate::preview_inspector::FlowKind]> {
+        None
+    }
     fn authenticate(
         &self,
         context: SyntheticContext<'_>,
@@ -232,12 +257,32 @@ impl<A: SyntheticAuthentication> LocalApplication<A> {
         client: &ClientId,
         redirect: &str,
     ) -> Result<SyntheticIdentity, LocalError> {
+        self.authenticate_synthetic_observed(client, redirect, None)
+            .await
+    }
+
+    /// Local bridge instrumentation only; does not change authentication semantics.
+    #[doc(hidden)]
+    pub async fn authenticate_synthetic_observed(
+        &self,
+        client: &ClientId,
+        redirect: &str,
+        observation: Option<(&crate::preview_inspector::PreviewTrace, u64)>,
+    ) -> Result<SyntheticIdentity, LocalError> {
         let client = self.client(client).ok_or(LocalError::UnknownClient)?;
         if client.redirect().as_str() != redirect {
             return Err(LocalError::RedirectMismatch);
         }
+        let observation = observation.filter(|(trace, operation)| {
+            self.authentication
+                .preview_flow()
+                .is_some_and(|plan| trace.record_plan(*operation, plan))
+        });
         self.authentication
-            .authenticate(SyntheticContext { client })
+            .authenticate(SyntheticContext {
+                client,
+                observation,
+            })
             .await
     }
 
@@ -252,7 +297,13 @@ impl<A: SyntheticAuthentication> LocalApplication<A> {
         let identity = self.authenticate_synthetic(client, redirect).await?;
         let client = self.client(client).ok_or(LocalError::UnknownClient)?;
         let claims = enrichment
-            .enrich(SyntheticContext { client }, &identity)
+            .enrich(
+                SyntheticContext {
+                    client,
+                    observation: None,
+                },
+                &identity,
+            )
             .await?;
         Ok(SyntheticEnrichedIdentity { identity, claims })
     }

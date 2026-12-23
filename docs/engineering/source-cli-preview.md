@@ -54,9 +54,14 @@ needed. The page has no script, external assets, HTTP server or credentials.
 Flow is the default view. It shows connected, observed nodes and alternative
 branches from the known direct-login and mock-provider fixtures, explicitly
 marked Not observed. Expand an observed node for its event order, operation ID,
-outcome and elapsed time. Switch to Trace for the detailed event list. The
-diagram is not a graph derived from arbitrary developer-defined flow code;
-unlinked operations are rendered separately without invented predecessors.
+outcome and elapsed time. Switch to Trace for the detailed event list. The developer-composed direct flow derives its stage graph from
+SyntheticFlow::new, then and then_if, not from an independently maintained
+diagram. The bridge records stage kind, ordinal, decision/outcome and duration
+only (no component names or runtime values). Stage metadata is bounded to 32
+stages per observed operation; larger or opaque custom flows retain only the
+aggregate authentication event. Nested opaque components are not introspected.
+The mock-provider fixture still uses its fixed graph. Unlinked operations stay
+separate without invented predecessors.
 For direct or mock-provider synthetic logins, a successful engine-validated
 authorization-code exchange is linked to its issuing authorization operation. A bounded in-memory
 map holds short-lived code fingerprints (not raw codes); fingerprints are never
@@ -84,3 +89,8 @@ Older generated apps must regenerate or explicitly adopt the new template.
 Recorded event order and operation ID are shown in the details. The view is a
 snapshot, not a live stream: re-run the command to refresh. Malformed input fails closed without writing or exposing a snapshot.
 The default synthetic starter and production engine selection are unchanged.
+
+The generated app includes a required synthetic subject check and a conditional
+additional synthetic check. Edit REQUIRE_ADDITIONAL_CHECK from false to true
+and restart to see the not-required branch change to executed. This is a
+synthetic demonstration, not a real extra authentication factor.

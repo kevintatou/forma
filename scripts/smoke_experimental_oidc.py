@@ -158,11 +158,22 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                     if len(cancelled_ids) != 1 or cancelled_ids & auth or not cancelled_ids <= ids("external provider start", "waiting") or csrf in trace:
                         raise RuntimeError("Cancelled mock journey not safely separated")
                     print("Mock journey cancellation verified; invalid CSRF left the trace unchanged.")
+                if not resumed:
+                    op = next(iter(auth))
+                    if (f"operation {op}: component 1: flow login — accepted" not in trace or
+                            f"operation {op}: component 2: required check — accepted" not in trace):
+                        raise RuntimeError("Developer flow components were not observed")
+                    conditional = "accepted" if expected_tier == "silver" else "skipped"
+                    if f"operation {op}: component 3: conditional decision — {conditional}" not in trace:
+                        raise RuntimeError("Unexpected conditional flow decision")
+                    ran = f"operation {op}: component 3: conditional check — accepted" in trace
+                    if ran != (conditional == "accepted"):
+                        raise RuntimeError("Conditional check execution did not match decision")
                 files = sorted((project / ".forma-preview").glob("run-*.events"))
                 if not files:
                     raise RuntimeError("Missing observed Inspector trace")
                 raw = files[-1].read_text()
-                if any(not re.fullmatch(r"(?:[0-9]+ (authentication|external_provider_start|external_provider_poll|journey_cancel|journey_expire|authorization_redirect|pre_sign_enrichment|token_exchange) (accepted|rejected|returned|waiting|cancelled|expired) [0-9]+|link [0-9]+ [0-9]+)", line) for line in raw.splitlines()):
+                if any(not re.fullmatch(r"(?:[0-9]+ (authentication|external_provider_start|external_provider_poll|journey_cancel|journey_expire|authorization_redirect|pre_sign_enrichment|token_exchange) (accepted|rejected|returned|waiting|cancelled|expired) [0-9]+|link [0-9]+ [0-9]+|flow [0-9]+ login(?: (?:required|conditional))*|component [0-9]+ [0-9]+ (?:run|decision) (?:accepted|rejected|skipped) [0-9]+)", line) for line in raw.splitlines()):
                     raise RuntimeError("Unexpected data in Inspector storage")
                 if files[-1].stat().st_mode & 0o077:
                     raise RuntimeError("Inspector file is not private")
@@ -176,7 +187,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                      "--no-first-run", "--no-default-browser-check", "--dump-dom",
                      f"--user-data-dir={work / ('inspector-' + attempt)}", snapshot.as_uri()],
                     capture_output=True, text=True, timeout=30, check=True, env=env).stdout
-                if (view.count("<details>") != sum(not line.startswith("link ") for line in raw.splitlines()) or
+                if (view.count("<details>") != sum(not line.startswith(("link ", "flow ")) for line in raw.splitlines()) or
                         'class="outcome rejected">rejected' not in view or
                         'class="step">pre-sign enrichment' not in view or
                         f'aria-label="Journey {links[0][0]}"' not in view or
@@ -202,6 +213,14 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                 elif ('data-node="direct-accepted" data-observed="true"' not in view or
                       'data-node="direct-denied" data-observed="false"' not in view):
                     raise RuntimeError("Flow graph misrepresented direct login branches")
+                if not resumed:
+                    actual = "true" if expected_tier == "silver" else "false"
+                    contrary = "false" if actual == "true" else "true"
+                    if ('data-node="component-1" data-observed="true"' not in view or
+                            'data-node="component-2" data-observed="true"' not in view or
+                            f'data-node="component-3-run" data-observed="{actual}"' not in view or
+                            f'data-node="component-3-skip" data-observed="{contrary}"' not in view):
+                        raise RuntimeError("Flow graph does not match app-owned composition and conditional path")
                 print("Flow Inspector: modeled branch and actual execution paths rendered; Trace remains available.")
                 print("Visual Inspector: browser rendered the verified journey and independent replay rejection.")
                 print("Inspector: observed operations, pre-sign decision and replay denial verified; fixed-schema storage only.")
@@ -229,11 +248,11 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     old_tier = 'const MEMBERSHIP_TIER: &str = "gold";'
     if content.count(old_tier) != 1:
         raise RuntimeError("Starter must expose exactly one editable membership tier")
-    source.write_text(content.replace(old_tier, 'const MEMBERSHIP_TIER: &str = "silver";'))
+    source.write_text(content.replace(old_tier, 'const MEMBERSHIP_TIER: &str = "silver";').replace('const REQUIRE_ADDITIONAL_CHECK: bool = false;', 'const REQUIRE_ADDITIONAL_CHECK: bool = true;'))
     run([str(cli), "test"], project)
     verify_login("silver")
     verify_login("gold", should_pass=False)
-    print("Developer-edited claim verified: gold to silver in both separately signed tokens.")
+    print("Developer-edited claims and conditional check verified: gold/skip to silver/execute.")
     verify_login("silver", resumed=True)
     print("Resumed mock-provider OIDC journey verified end-to-end.")
 

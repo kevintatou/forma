@@ -2,7 +2,7 @@
 use forma::{
     ClaimTarget, ClaimValue, ClientId, LocalApplication, LocalClient, LocalError, LocalScope,
     LoopbackRedirect, SyntheticAuthentication, SyntheticClaims, SyntheticContext,
-    SyntheticGrantContext, SyntheticGrantEnrichment, SyntheticIdentity,
+    SyntheticGrantContext, SyntheticGrantEnrichment, SyntheticIdentity, SyntheticCheck, SyntheticFlow,
 };
 use forma_native_authkestra_bridge::{run_local, run_local_with_mock_external};
 
@@ -12,6 +12,17 @@ impl SyntheticAuthentication for Login {
         SyntheticIdentity::new("native-synthetic-user")
     }
 }
+
+// Preview-only check: accepts the exact synthetic subject from Login.
+struct SyntheticSubjectCheck;
+impl SyntheticCheck for SyntheticSubjectCheck {
+    async fn check(&self, _: SyntheticContext<'_>, identity: &SyntheticIdentity) -> Result<(), LocalError> {
+        if identity.subject() == "native-synthetic-user" { Ok(()) } else { Err(LocalError::AuthenticationDenied) }
+    }
+}
+
+// Change this to true to exercise the additional (synthetic) conditional check.
+const REQUIRE_ADDITIONAL_CHECK: bool = false;
 
 // Change this synthetic tier, restart forma dev, and sign in again.
 const MEMBERSHIP_TIER: &str = "gold";
@@ -63,8 +74,11 @@ fn separates_claims_and_requires_profile() {
     );
 }
 
-fn application(address: std::net::SocketAddr) -> Result<LocalApplication<Login>, Box<dyn std::error::Error>> {
-    let mut app = LocalApplication::new(Login);
+fn application(address: std::net::SocketAddr) -> Result<LocalApplication<impl SyntheticAuthentication>, Box<dyn std::error::Error>> {
+    let flow = SyntheticFlow::new(Login)
+        .then(SyntheticSubjectCheck)
+        .then_if(|_, _| Ok(REQUIRE_ADDITIONAL_CHECK), SyntheticSubjectCheck);
+    let mut app = LocalApplication::new(flow);
     app.register(
         LocalClient::new(
             ClientId::new("native-demo")?,

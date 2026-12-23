@@ -264,3 +264,42 @@ fn required_conditional_check_failure_stops_the_flow() {
         ]
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn observed_composition_uses_real_stage_order_and_preserves_denial() {
+    use forma::preview_inspector::{PreviewTrace, inspect};
+    let project =
+        std::env::temp_dir().join(format!("forma-composed-observed-{}", std::process::id()));
+    std::fs::create_dir(&project).unwrap();
+    let trace = PreviewTrace::create(&project).unwrap();
+    let (app, _) = conditional_fixture(false, false);
+    for client in ["mobile", "web"] {
+        let operation = trace.operation();
+        finish(app.authenticate_synthetic_observed(
+            &id(client),
+            CALLBACK,
+            Some((&trace, operation)),
+        ))
+        .unwrap();
+    }
+    let (denied, _) = conditional_fixture(false, true);
+    let operation = trace.operation();
+    assert!(
+        finish(denied.authenticate_synthetic_observed(
+            &id("web"),
+            CALLBACK,
+            Some((&trace, operation))
+        ))
+        .is_err()
+    );
+    let output = inspect(&project).unwrap();
+    assert!(output.contains("operation 1: component 2: conditional decision — skipped"));
+    assert!(!output.contains("operation 1: component 2: conditional check"));
+    assert!(output.contains("operation 2: component 2: conditional check — accepted"));
+    assert!(output.contains("operation 3: component 2: conditional check — rejected"));
+    assert!(!output.contains("operation 3: component 3:"));
+    assert!(!output.contains("synthetic-demo"));
+    drop(trace);
+    std::fs::remove_dir_all(project).unwrap();
+}

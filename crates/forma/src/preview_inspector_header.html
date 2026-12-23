@@ -33,4 +33,11 @@ ol{list-style:none;padding:5px 18px;margin:0}li{position:relative}li+li{border-t
 .flow-split.continued.stopped:after{background:linear-gradient(to right,var(--good) 50%,var(--bad) 50%)}
 .flow-split.continued i:first-child:before,.flow-split.continued i:first-child:after{border-color:var(--good)}
 .flow-split.stopped i:last-child:before,.flow-split.stopped i:last-child:after{border-color:var(--bad)}
-</style></head><body><main><div class="brand"><span class="mark" aria-hidden="true"></span>Forma / Local developer preview</div><h1>Inspector</h1><p>Explore observed paths through the synthetic OIDC fixture. Unobserved alternatives are shown separately. Re-run <code>forma inspect --ui</code> to refresh.</p>
+
+.component-heading{font-size:12px;font-weight:650;color:var(--muted);margin:0 0 10px}.conditional-lanes,.conditional-split{max-width:620px}.conditional-lanes .flow-node{max-width:255px}.flow-split.skipped:after{border-top:0;height:2px;background:linear-gradient(to right,var(--line) 50%,var(--good) 50%)}.flow-split.skipped i:last-child:before,.flow-split.skipped i:last-child:after{border-color:var(--good)}.flow-split.rejoin{transform:rotate(180deg);max-width:620px}.flow-split.rejoin i:after{display:none}
+.flow-split.rejoin.continued:after{background:linear-gradient(to right,var(--line) 50%,var(--good) 50%)}
+.flow-split.rejoin.skipped:after{background:linear-gradient(to right,var(--good) 50%,var(--line) 50%)}
+.flow-split.rejoin.continued i:first-child:before,.flow-split.rejoin.skipped i:last-child:before{border-color:var(--line)}
+.flow-split.rejoin.continued i:last-child:before,.flow-split.rejoin.skipped i:first-child:before{border-color:var(--good)}
+.flow-node.skipped{border-left-color:var(--good)}.outcome.skipped{color:var(--good);background:var(--good-bg)}
+</style></head><body><main><div class="brand"><span class="mark" aria-hidden="true"></span>Forma / Local developer preview</div><h1>Inspector</h1><p>Explore developer-composed authentication and observed synthetic OIDC paths. Unobserved alternatives are shown separately. Re-run <code>forma inspect --ui</code> to refresh.</p>
