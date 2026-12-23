@@ -358,6 +358,210 @@ pub fn inspect(project: &Path) -> io::Result<String> {
     Ok(render(&read_events(project)?))
 }
 
+type ObservedEvents<'a> = [(usize, &'a Event)];
+
+fn flow_node(
+    html: &mut String,
+    entries: &ObservedEvents<'_>,
+    key: &str,
+    name: &str,
+    step: &str,
+    outcome: Option<&str>,
+) {
+    use std::fmt::Write as _;
+    let matches: Vec<_> = entries
+        .iter()
+        .filter(|(_, event)| {
+            event.step == step && outcome.is_none_or(|value| event.outcome == value)
+        })
+        .collect();
+    if let Some((_, last)) = matches.last() {
+        // Only static labels and validated enum-like events are interpolated.
+        write!(html, "<details class=\"flow-node {}\" data-node=\"{key}\" data-observed=\"true\"><summary><span class=\"node-indicator\" aria-hidden=\"true\"></span><span class=\"node-title\">{name}</span><span class=\"node-state\">{}</span></summary><ul class=\"node-evidence\">", last.outcome, last.outcome).expect("write to string");
+        for (index, event) in matches {
+            write!(
+                html,
+                "<li>Event {index} · operation {} · {} · {} ms</li>",
+                event.operation, event.outcome, event.millis
+            )
+            .expect("write to string");
+        }
+        html.push_str("</ul></details>");
+    } else {
+        write!(html, "<div class=\"flow-node ghost\" data-node=\"{key}\" data-observed=\"false\"><span class=\"node-indicator\" aria-hidden=\"true\"></span><span class=\"node-title\">{name}</span><span class=\"node-state\">Not observed</span></div>").expect("write to string");
+    }
+}
+
+/// A graph of the known synthetic fixture, decorated only with observed
+/// events. It is not a reconstruction of arbitrary developer flow code.
+fn flow_diagram(html: &mut String, entries: &ObservedEvents<'_>, external: bool) {
+    const ARROW: &str = "<div class=\"flow-arrow\" aria-hidden=\"true\"></div>";
+    let direct = entries
+        .iter()
+        .any(|(_, event)| event.step == "authentication");
+    html.push_str("<div class=\"flow-map\">");
+    if !external && !direct {
+        // Unlinked requests have no trustworthy graph predecessor.
+        for (position, (_, event)) in entries.iter().enumerate() {
+            if position != 0 {
+                html.push_str(ARROW);
+            }
+            flow_node(
+                html,
+                &entries[position..position + 1],
+                "unlinked-event",
+                event.step,
+                event.step,
+                Some(event.outcome),
+            );
+        }
+        html.push_str("<p class=\"graph-note\">No verified connection to an authentication journey.</p></div>");
+        return;
+    }
+    if external {
+        flow_node(
+            html,
+            entries,
+            "provider-start",
+            "Start mock provider",
+            "external provider start",
+            None,
+        );
+        html.push_str(ARROW);
+        flow_node(
+            html,
+            entries,
+            "provider-wait",
+            "Wait / poll for approval",
+            "external provider poll",
+            Some("waiting"),
+        );
+        html.push_str(ARROW);
+    }
+    html.push_str(if external {
+        "<div class=\"decision\"><span>Provider decision</span><small>Modeled fixture branch</small></div>"
+    } else {
+        "<div class=\"decision\"><span>Direct authentication</span><small>Modeled fixture branch</small></div>"
+    });
+    let continued = entries.iter().any(|(_, event)| {
+        (event.step == "external provider poll" || event.step == "authentication")
+            && event.outcome == "accepted"
+    });
+    let stopped = entries.iter().any(|(_, event)| {
+        matches!(event.outcome, "rejected" | "cancelled" | "expired")
+            && matches!(
+                event.step,
+                "external provider poll" | "journey cancel" | "journey expire" | "authentication"
+            )
+    });
+    use std::fmt::Write as _;
+    write!(
+        html,
+        "<div class=\"flow-split {} {}\" aria-hidden=\"true\"><i></i><i></i></div>",
+        if continued { "continued" } else { "" },
+        if stopped { "stopped" } else { "" }
+    )
+    .expect("write to string");
+    html.push_str(if continued {
+        "<div class=\"lanes\"><section class=\"lane active\">"
+    } else {
+        "<div class=\"lanes\"><section class=\"lane inactive\">"
+    });
+    html.push_str("<h4>Continue</h4>");
+    if external {
+        flow_node(
+            html,
+            entries,
+            "provider-approved",
+            "Approval received",
+            "external provider poll",
+            Some("accepted"),
+        );
+    } else {
+        flow_node(
+            html,
+            entries,
+            "direct-accepted",
+            "Authentication accepted",
+            "authentication",
+            Some("accepted"),
+        );
+    }
+    html.push_str(ARROW);
+    flow_node(
+        html,
+        entries,
+        "redirect",
+        "Authorization redirect",
+        "authorization redirect",
+        None,
+    );
+    html.push_str(ARROW);
+    flow_node(
+        html,
+        entries,
+        "claims",
+        "Pre-sign claim enrichment",
+        "pre-sign enrichment",
+        None,
+    );
+    html.push_str(ARROW);
+    flow_node(
+        html,
+        entries,
+        "exchange",
+        "Token exchange",
+        "token exchange",
+        None,
+    );
+    html.push_str("</section>");
+    html.push_str(if stopped {
+        "<section class=\"lane active stop\">"
+    } else {
+        "<section class=\"lane inactive stop\">"
+    });
+    html.push_str("<h4>Stop <span>alternative outcomes</span></h4><div class=\"alternatives\">");
+    if external {
+        flow_node(
+            html,
+            entries,
+            "provider-denied",
+            "Provider denied / failed",
+            "external provider poll",
+            Some("rejected"),
+        );
+        flow_node(
+            html,
+            entries,
+            "provider-cancelled",
+            "Cancellation",
+            "journey cancel",
+            None,
+        );
+        flow_node(
+            html,
+            entries,
+            "provider-expired",
+            "Expired",
+            "journey expire",
+            Some("expired"),
+        );
+        // A start failure is already shown at its observed node above.
+    } else {
+        flow_node(
+            html,
+            entries,
+            "direct-denied",
+            "Authentication denied",
+            "authentication",
+            Some("rejected"),
+        );
+    }
+    html.push_str(
+        "</div><div class=\"stop-note\">Stop paths do not issue tokens</div></section></div></div>",
+    );
+}
+
 fn render_ui(events: &[Event]) -> String {
     use std::{collections::BTreeMap, fmt::Write as _};
     let mut html = String::from(include_str!("preview_inspector_header.html"));
@@ -373,9 +577,41 @@ fn render_ui(events: &[Event]) -> String {
     }
     let rejected = events.iter().filter(|e| e.outcome == "rejected").count();
     let journeys = operations.keys().filter(|(_, linked)| *linked).count();
-    write!(html, "<section class=\"metrics\" aria-label=\"Snapshot summary\"><div><span>Verified journeys</span><strong>{journeys}</strong></div><div><span>Events</span><strong>{}</strong></div><div><span>Rejected events</span><strong>{rejected}</strong></div></section><h2>Observed journeys and operations</h2>", events.len()).expect("write to string");
+    write!(html, "<section class=\"metrics\" aria-label=\"Snapshot summary\"><div><span>Verified journeys</span><strong>{journeys}</strong></div><div><span>Events</span><strong>{}</strong></div><div><span>Rejected events</span><strong>{rejected}</strong></div></section>", events.len()).expect("write to string");
+    html.push_str("<input class=\"view-switch\" type=\"radio\" name=\"view\" id=\"view-flow\" checked><input class=\"view-switch\" type=\"radio\" name=\"view\" id=\"view-trace\"><nav class=\"view-tabs\" aria-label=\"Inspector view\"><label for=\"view-flow\">Flow</label><label for=\"view-trace\">Trace</label></nav><section class=\"flow-view\" aria-label=\"Flow view\"><div class=\"view-heading\"><h2>Authentication flow</h2><span class=\"legend\"><i></i> Observed <i class=\"ghost-marker\"></i> Not observed</span></div>");
     if operations.is_empty() {
         html.push_str("<p class=\"empty\">No completed events recorded yet. Run a login, then create a new snapshot.</p>");
+    }
+    // Render graphs from the same validated operation grouping as the trace.
+    for (&(id, linked), entries) in &operations {
+        let external = entries
+            .iter()
+            .any(|(_, event)| event.step == "external provider start");
+        let label = if linked || external {
+            format!("Journey {id}")
+        } else {
+            format!("Operation {id} · unlinked")
+        };
+        let status = if linked {
+            "Verified exchange"
+        } else if external {
+            match entries.last().map(|(_, event)| event.outcome) {
+                Some("waiting") => "Waiting",
+                Some("cancelled") => "Cancelled",
+                Some("expired") => "Expired",
+                Some("rejected") => "Rejected",
+                _ => "Exchange not verified",
+            }
+        } else {
+            "Unlinked"
+        };
+        write!(html, "<section class=\"graph-card\" aria-label=\"Flow {label}\"><header><h3>{label}</h3><span>{status}</span></header>").expect("write to string");
+        flow_diagram(&mut html, entries, external);
+        html.push_str("</section>");
+    }
+    html.push_str("</section><section class=\"trace-view\" aria-label=\"Trace view\"><h2>Observed journeys and operations</h2>");
+    if operations.is_empty() {
+        html.push_str("<p class=\"empty\">No completed events recorded yet.</p>");
     }
     for ((id, linked), entries) in operations {
         let external = entries
@@ -409,7 +645,7 @@ fn render_ui(events: &[Event]) -> String {
         }
         html.push_str("</ol></section>");
     }
-    html.push_str("</main></body></html>");
+    html.push_str("</section></main></body></html>");
     html
 }
 
@@ -577,6 +813,28 @@ mod tests {
                 .contains(" · waiting")
         );
         assert!(parse(&format!("{raw}link 2 4\n")).is_err());
+    }
+
+    #[test]
+    fn graph_shows_observed_branch_only_and_unlinked_operations_separately() {
+        let raw = "1 external_provider_start waiting 0\n1 external_provider_poll waiting 2\n1 external_provider_poll accepted 3\n1 authorization_redirect returned 0\n2 pre_sign_enrichment accepted 1\n2 token_exchange accepted 4\nlink 1 2\n3 token_exchange rejected 0\n";
+        let html = render_ui(&parse(raw).unwrap());
+        assert!(html.contains("id=\"view-flow\" checked"));
+        assert!(html.contains("aria-label=\"Flow Journey 1\""));
+        assert!(html.contains("data-node=\"provider-approved\" data-observed=\"true\""));
+        assert!(html.contains("data-node=\"provider-denied\" data-observed=\"false\""));
+        assert!(html.contains("data-node=\"exchange\" data-observed=\"true\""));
+        assert!(html.contains("aria-label=\"Flow Operation 3 · unlinked\""));
+        assert!(html.contains("No verified connection to an authentication journey"));
+        assert!(html.contains("aria-label=\"Trace view\""));
+        let cancelled = render_ui(
+            &parse("1 external_provider_start waiting 0\n1 journey_cancel cancelled 0\n").unwrap(),
+        );
+        assert!(cancelled.contains("data-node=\"provider-cancelled\" data-observed=\"true\""));
+        assert!(cancelled.contains("data-node=\"exchange\" data-observed=\"false\""));
+        let direct = render_ui(&parse("1 authentication rejected 0\n").unwrap());
+        assert!(direct.contains("data-node=\"direct-denied\" data-observed=\"true\""));
+        assert!(direct.contains("data-node=\"direct-accepted\" data-observed=\"false\""));
     }
 
     #[test]

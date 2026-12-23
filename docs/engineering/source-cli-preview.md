@@ -51,7 +51,12 @@ it in the default browser. Use `forma inspect --ui --no-open` to print the
 snapshot path without opening a browser, including on CI. Every export is a new
 file (Unix permissions 0600); remove old snapshots and run files when no longer
 needed. The page has no script, external assets, HTTP server or credentials.
-Expand individual events for their recorded order, outcome and elapsed time.
+Flow is the default view. It shows connected, observed nodes and alternative
+branches from the known direct-login and mock-provider fixtures, explicitly
+marked Not observed. Expand an observed node for its event order, operation ID,
+outcome and elapsed time. Switch to Trace for the detailed event list. The
+diagram is not a graph derived from arbitrary developer-defined flow code;
+unlinked operations are rendered separately without invented predecessors.
 For direct or mock-provider synthetic logins, a successful engine-validated
 authorization-code exchange is linked to its issuing authorization operation. A bounded in-memory
 map holds short-lived code fingerprints (not raw codes); fingerprints are never
