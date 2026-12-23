@@ -1,6 +1,6 @@
 # Capability map
 
-Workshop tracker: 6 of 32 approved. Approval is not implementation or verification.
+Workshop tracker: 12 of 32 approved. Approval is not implementation or verification.
 
 ## Foundations
 
@@ -13,9 +13,9 @@ Workshop tracker: 6 of 32 approved. Approval is not implementation or verificati
 
 5. Client registry — Approved (specification only)
 6. Authentication flows — Approved (specification only)
-7. Token issuance & enrichment — Pending workshop
-8. Authorization & policies — Pending workshop
-9. Extension contracts — Pending workshop
+7. Token issuance & enrichment — Approved (specification only)
+8. Authorization & policies — Approved (specification only)
+9. Extension contracts — Approved (specification only)
 10. Federation & external IdPs — Pending workshop
 11. Login UI & frontend — Pending workshop
 
@@ -29,10 +29,10 @@ Workshop tracker: 6 of 32 approved. Approval is not implementation or verificati
 
 ## Developer experience
 
-17. Developer CLI — Pending workshop
+17. Developer CLI — Approved (specification only)
 18. Local runtime & hot reload — Pending workshop
-19. Testing & simulation — Pending workshop
-20. Identity Inspector — Pending workshop
+19. Testing & simulation — Approved (specification only)
+20. Identity Inspector — Approved (specification only)
 21. Safe replay & regression tests — Pending workshop
 22. Packages & SDKs — Pending workshop
 23. Public DX benchmark — Pending workshop

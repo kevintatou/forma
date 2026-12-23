@@ -22,3 +22,18 @@ No material amendment to an earlier approved spec is identified at this stage; i
 Owner approved Rust-only preview, shared runtime, Java prioritized second SDK. Added FOR-01-015, FOR-02-016, FOR-04-009 and FOR-06-013; existing IDs and wording preserved. No new runtime verification evidence.
 
 03 Configuration and 05 Client registry remain language-neutral in existing requirements; no amendment necessary. Future workshops 07, 08, 09, 17, 18, 19, 20, 21, 22, 23, 26 and 31 must review language compatibility, native tooling, failure semantics and isolation. See [agenda](engineering/multilingual-workshop-agenda.md). No transport chosen; no second SDK required for preview. Review schema evolution and trust model before remote execution.
+
+## Workshops 07, 08, 09, 17, 19, 20 — priority alpha decisions
+
+Owner decisions recorded on 2026-12-23 in issue #7. Prior approved requirements and stable IDs are unchanged.
+
+| Workshop | Cross-spec impact | Disposition |
+|---|---|---|
+| 07 Token issuance & enrichment | 04 architecture boundaries; 05 client registry; 06 authentication flows; 08 policies; 09 extensions; 25 key lifecycle. | Record compatible requirements; implementation and verification tracked separately. |
+| 08 Authorization & policies | 04 architecture boundaries; 05 clients and scopes; 07 claims; 09 extension permissions; 19 tests; 20 Inspector. | Record compatible requirements; implementation and verification tracked separately. |
+| 09 Extension contracts | 02 application composition; 04 boundaries; 06 flow integrity; 07/08 claims and policy; 26 extension isolation. | Record compatible requirements; implementation and verification tracked separately. |
+| 17 Developer CLI | 02 developer-owned entrypoint; 03 configuration; 07 signing; 18 runtime reload; 19 tests; 20 Inspector. | Record compatible requirements; implementation and verification tracked separately. |
+| 19 Testing & simulation | 06 simulation and cancellation; 07 token tests; 08 authorization; 09 extensions; 17 CLI; 20 Inspector; 24 conformance. | Record compatible requirements; implementation and verification tracked separately. |
+| 20 Identity Inspector | 06 visualization and checkpoints; 07 claims; 08 policy; 17 inspect; 19 simulation; 21 safe replay; 27 observability. | Record compatible requirements; implementation and verification tracked separately. |
+
+No material amendment to earlier specifications is proposed. Rust-first, secure defaults, engine independence and bounded preview gates remain unchanged. No concrete external policy adapter, remote extension transport, or real e-ID integration is selected by this change.

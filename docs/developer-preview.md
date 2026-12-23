@@ -18,7 +18,7 @@ Security negatives: invalid redirect, missing/wrong PKCE, replayed/expired code,
 Release: clean build/install, reproducible demo and tests on tagged revision, explicit local-only warnings, documented limitations and licenses, reviewed evidence and owner approval. Do not mark entire OpenSpecs verified from preview subset.
 
 ## Workshop sequence
-EW02 dependency decisions (docs/engineering/ew02-dependencies.md); EW03 workspace boundaries, EW04 quality gates, EW05 release scope (docs/engineering/ew03-05-workshops.md). Product workshop 07 remains next product decision; complete scoped required behavior before production-oriented implementation. Existing requirement IDs and cross-spec impact rules apply.
+EW02 dependency decisions (docs/engineering/ew02-dependencies.md); EW03 workspace boundaries, EW04 quality gates, EW05 release scope (docs/engineering/ew03-05-workshops.md). All priority product workshop decisions are recorded; implement and independently verify scoped required behavior before production-oriented implementation. Existing requirement IDs and cross-spec impact rules apply.
 
 ## SDK scope
 Rust-only preview is explicit. Design portable component semantics without adding cross-language transport, JVM, code generation or a Java SDK to the critical path. Java is the prioritized second SDK in the later roadmap. Existing preview gates unchanged.

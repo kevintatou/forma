@@ -7,4 +7,4 @@
 5. #7: remaining alpha specs 07/08/09/17/19/20, then scoped claims, CLI and inspector implementation tasks with requirement IDs and tests. #14/#15 parallel experiments, not preview blockers.
 6. Clean install, all release gates, reviewed evidence and owner approval. No production traffic.
 
-No issue marked complete by this plan. Product workshop 07 remains in progress: custom claims, client/scope restrictions, asynchronous external lookups with bounded failure and required/optional enrichers agreed in conversation; full spec not approved.
+No issue marked complete by this plan. All priority workshops 07/08/09/17/19/20 are recorded as specifications only. The bounded first preview remains unchanged; prioritize the verified local OIDC and DX gates before expanding scope.
