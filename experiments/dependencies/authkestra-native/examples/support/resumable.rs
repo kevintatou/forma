@@ -2,7 +2,7 @@
 //! No HTTP continuation tokens, cookies, durable storage, or real identity.
 use super::{
     AuthorizeOutcome, AuthorizeRequest, ClientId, HashMap, LocalApplication, LocalClient, OpConfig,
-    OpStore, SyntheticAuthentication, SyntheticIdentity,
+    OpStore, PreviewOutcome, PreviewStep, SyntheticAuthentication, SyntheticIdentity, record,
 };
 use authkestra_engine::auth::state::Identity;
 use authkestra_op::handlers::handle_authorize;
@@ -13,7 +13,7 @@ use forma::{
 use std::{
     future::{Future, ready},
     num::NonZeroU32,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(crate) struct MockExternal {
@@ -108,7 +108,18 @@ impl PendingGrant {
         if self.request.is_none() {
             return Err(JourneyError::UnknownCheckpoint);
         }
-        match self.journey.resume(candidate, &self.binding).await? {
+        let started = Instant::now();
+        let progress = self.journey.resume(candidate, &self.binding).await;
+        record(
+            PreviewStep::ExternalProviderPoll,
+            match &progress {
+                Ok(JourneyProgress::Waiting(_)) => PreviewOutcome::Waiting,
+                Ok(JourneyProgress::Completed(_)) => PreviewOutcome::Accepted,
+                Err(_) => PreviewOutcome::Rejected,
+            },
+            started,
+        );
+        match progress? {
             JourneyProgress::Waiting(ticket) => {
                 self.ticket = ticket;
                 Ok(Progress::Waiting)
@@ -124,9 +135,18 @@ impl PendingGrant {
                     username: None,
                     attributes: HashMap::new(),
                 };
-                Ok(Progress::Engine(
-                    handle_authorize(request, identity, config, store).await,
-                ))
+                let started = Instant::now();
+                let outcome = handle_authorize(request, identity, config, store).await;
+                record(
+                    PreviewStep::AuthorizationRedirect,
+                    if matches!(outcome, AuthorizeOutcome::Redirect(_)) {
+                        PreviewOutcome::Returned
+                    } else {
+                        PreviewOutcome::Rejected
+                    },
+                    started,
+                );
+                Ok(Progress::Engine(outcome))
             }
         }
     }

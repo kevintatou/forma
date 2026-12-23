@@ -14,6 +14,10 @@ const MAX_FILE_BYTES: u64 = 32_768;
 #[derive(Clone, Copy, Debug)]
 pub enum PreviewStep {
     Authentication,
+    ExternalProviderStart,
+    ExternalProviderPoll,
+    JourneyCancel,
+    JourneyExpire,
     AuthorizationRedirect,
     PreSignEnrichment,
     TokenExchange,
@@ -22,6 +26,10 @@ impl PreviewStep {
     fn label(self) -> &'static str {
         match self {
             Self::Authentication => "authentication",
+            Self::ExternalProviderStart => "external_provider_start",
+            Self::ExternalProviderPoll => "external_provider_poll",
+            Self::JourneyCancel => "journey_cancel",
+            Self::JourneyExpire => "journey_expire",
             Self::AuthorizationRedirect => "authorization_redirect",
             Self::PreSignEnrichment => "pre_sign_enrichment",
             Self::TokenExchange => "token_exchange",
@@ -34,6 +42,9 @@ pub enum PreviewOutcome {
     Accepted,
     Rejected,
     Returned,
+    Waiting,
+    Cancelled,
+    Expired,
 }
 impl PreviewOutcome {
     fn label(self) -> &'static str {
@@ -41,6 +52,9 @@ impl PreviewOutcome {
             Self::Accepted => "accepted",
             Self::Rejected => "rejected",
             Self::Returned => "returned",
+            Self::Waiting => "waiting",
+            Self::Cancelled => "cancelled",
+            Self::Expired => "expired",
         }
     }
 }
@@ -210,13 +224,16 @@ fn parse(data: &str) -> io::Result<Vec<Event>> {
             };
             if authorization == 0
                 || authorization >= exchange
-                || !has(authorization, "authentication", "accepted")
+                || !(has(authorization, "authentication", "accepted")
+                    || (has(authorization, "external provider start", "waiting")
+                        && has(authorization, "external provider poll", "accepted")))
                 || !has(authorization, "authorization redirect", "returned")
                 || !has(exchange, "pre-sign enrichment", "accepted")
                 || !has(exchange, "token exchange", "accepted")
                 || events.iter().any(|e| {
                     (e.operation == authorization || e.operation == exchange)
-                        && (e.journey.is_some() || e.outcome == "rejected")
+                        && (e.journey.is_some()
+                            || matches!(e.outcome, "rejected" | "cancelled" | "expired"))
                 })
             {
                 return Err(io::Error::other("invalid preview journey link"));
@@ -235,6 +252,10 @@ fn parse(data: &str) -> io::Result<Vec<Event>> {
         let millis = fields[3].parse::<u64>().map_err(io::Error::other)?;
         let step = match fields[1] {
             "authentication" => "authentication",
+            "external_provider_start" => "external provider start",
+            "external_provider_poll" => "external provider poll",
+            "journey_cancel" => "journey cancel",
+            "journey_expire" => "journey expire",
             "authorization_redirect" => "authorization redirect",
             "pre_sign_enrichment" => "pre-sign enrichment",
             "token_exchange" => "token exchange",
@@ -244,6 +265,9 @@ fn parse(data: &str) -> io::Result<Vec<Event>> {
             "accepted" => "accepted",
             "rejected" => "rejected",
             "returned" => "returned",
+            "waiting" => "waiting",
+            "cancelled" => "cancelled",
+            "expired" => "expired",
             _ => return Err(io::Error::other("invalid preview trace outcome")),
         };
         if id == 0
@@ -266,7 +290,7 @@ fn parse(data: &str) -> io::Result<Vec<Event>> {
 
 fn render(events: &[Event]) -> String {
     let mut output = String::from(
-        "Observed local operations and verified direct-login links (not a complete journey graph)\n",
+        "Observed local operations and verified login links (not a complete journey graph)\n",
     );
     for event in events {
         output.push_str(&format!(
@@ -354,12 +378,27 @@ fn render_ui(events: &[Event]) -> String {
         html.push_str("<p class=\"empty\">No completed events recorded yet. Run a login, then create a new snapshot.</p>");
     }
     for ((id, linked), entries) in operations {
-        let label = if linked {
+        let external = entries
+            .iter()
+            .any(|(_, event)| event.step == "external provider start");
+        let label = if linked || external {
             format!("Journey {id}")
         } else {
             format!("Operation {id} · unlinked")
         };
-        let status = if linked { " · verified exchange" } else { "" };
+        let status = if linked {
+            " · verified exchange"
+        } else if external {
+            match entries.last().map(|(_, event)| event.outcome) {
+                Some("waiting") => " · waiting",
+                Some("cancelled") => " · cancelled",
+                Some("expired") => " · expired",
+                Some("rejected") => " · rejected",
+                _ => " · exchange not verified",
+            }
+        } else {
+            ""
+        };
         let count = entries.len();
         let noun = if count == 1 { "event" } else { "events" };
         write!(html, "<section class=\"operation\" aria-label=\"{label}\"><header><h3>{label}</h3><span>{count} {noun}{status}</span></header><ol>").expect("write to string");
@@ -522,6 +561,22 @@ mod tests {
         ] {
             assert!(parse(&format!("{raw}{bad}")).is_err());
         }
+    }
+
+    #[test]
+    fn resumed_waiting_cancelled_and_expired_are_distinct() {
+        let raw = "1 external_provider_start waiting 0\n1 external_provider_poll waiting 2\n2 external_provider_start waiting 0\n2 journey_cancel cancelled 1\n3 external_provider_start waiting 0\n3 journey_expire expired 0\n1 external_provider_poll accepted 3\n1 authorization_redirect returned 0\n4 pre_sign_enrichment accepted 1\n4 token_exchange accepted 4\nlink 1 4\n";
+        let events = parse(raw).unwrap();
+        let html = render_ui(&events);
+        assert!(html.contains("Journey 1"));
+        assert!(html.contains("verified exchange"));
+        assert!(html.contains(" · cancelled"));
+        assert!(html.contains(" · expired"));
+        assert!(
+            render_ui(&parse("1 external_provider_start waiting 0\n").unwrap())
+                .contains(" · waiting")
+        );
+        assert!(parse(&format!("{raw}link 2 4\n")).is_err());
     }
 
     #[test]

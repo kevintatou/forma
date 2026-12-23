@@ -9,7 +9,7 @@ use std::{
 const HELP: &str = "Forma source preview (synthetic identities only)\n\
     forma new NAME [--sdk-path PATH]\n\
     forma new NAME --experimental-oidc-runtime-path PATH\n\
-    forma dev\n\
+    forma dev [--mock-external]\n\
     forma test\n\
     forma inspect [--ui [--no-open]]\n\
     Run dev, test and inspect from the generated project directory.";
@@ -178,6 +178,19 @@ fn run(args: &[String]) -> Result<()> {
                     eprintln!("Open the private snapshot path in your browser.");
                 }
             }
+        }
+        [command, flag] if command == "dev" && flag == "--mock-external" => {
+            let project = env::current_dir()?;
+            if !project.join("Cargo.toml").is_file()
+                || !project.join("Cargo.lock").is_file()
+                || !project.join(".forma-experimental-oidc").is_file()
+            {
+                return Err(
+                    "mock external provider requires a generated experimental OIDC project".into(),
+                );
+            }
+            println!("Forma mock external-provider preview — localhost only, no real e-ID");
+            cargo(&project, &["run", "--locked", "--", "--mock-external"])?;
         }
         [command] if matches!(command.as_str(), "dev" | "inspect" | "test") => {
             let project = env::current_dir()?;

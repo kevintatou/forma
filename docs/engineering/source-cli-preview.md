@@ -52,14 +52,30 @@ snapshot path without opening a browser, including on CI. Every export is a new
 file (Unix permissions 0600); remove old snapshots and run files when no longer
 needed. The page has no script, external assets, HTTP server or credentials.
 Expand individual events for their recorded order, outcome and elapsed time.
-For direct synthetic logins, a successful engine-validated authorization-code
-exchange is linked to its issuing authorization operation. A bounded in-memory
+For direct or mock-provider synthetic logins, a successful engine-validated
+authorization-code exchange is linked to its issuing authorization operation. A bounded in-memory
 map holds short-lived code fingerprints (not raw codes); fingerprints are never
 written to the trace or UI. The map is capped at 128, expires with the code and
 removes links on success. Failed exchanges, replays, expired/unknown or
 unobserved codes remain unlinked. Links record only run-local numeric operation
-IDs; older traces still render as unlinked. The display is not a full identity
-journey graph, and does not yet correlate resumable or external-provider flows.
-Recorded event order and operation ID are shown in the details. The view is a snapshot, not a live stream: re-run the command to
-refresh. Malformed input fails closed without writing or exposing a snapshot.
+IDs; older traces still render as unlinked.
+
+For a newly generated experimental app, opt in to the mock external provider
+with:
+
+~~~sh
+forma dev --mock-external
+~~~
+
+This runs the existing loopback mock instead of the developer's direct login
+component; it is not BankID, Freja, or a production integration. The default
+`forma dev` is unchanged. The Inspector records start, poll/wait, approval,
+cancellation and observed expiry on the server-owned pending operation ID.
+Only valid continuation requests are attributed. Successful code exchange is
+linked to that operation. Cancelled or waiting journeys are shown separately
+from verified token exchanges. Abandoned checkpoints are marked expired only
+when the host observes expiry; no background timer or live streaming is added.
+Older generated apps must regenerate or explicitly adopt the new template.
+Recorded event order and operation ID are shown in the details. The view is a
+snapshot, not a live stream: re-run the command to refresh. Malformed input fails closed without writing or exposing a snapshot.
 The default synthetic starter and production engine selection are unchanged.
