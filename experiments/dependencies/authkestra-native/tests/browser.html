@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Forma local sign-in</title><style>body{max-width:34rem;margin:10vh auto;padding:24px;font:18px/1.6 system-ui,sans-serif;color:#191720;background:#faf9f6}h1{font-size:42px;letter-spacing:-.05em;line-height:1.1}button{background:#191720;color:#fff;border:0;border-radius:32px;padding:14px 24px;font:inherit;cursor:pointer}small{color:#655f70}a{color:inherit}</style>
 <body data-result="pending" data-mode="resumable">
-<small>Forma · Local-only development preview</small><h1>Sign in with Forma.</h1><p id="status">This journey uses a synthetic identity. No credentials required.</p><button id="start" type="button" hidden>Start sign-in</button><p><a href="/">Start over</a></p>
+<small>Forma · Local-only development preview</small><h1>Sign in with Forma.</h1><p id="status">This journey uses a synthetic identity. No credentials required.</p><button id="start" type="button" hidden>Start sign-in</button><dl id="verified-claims" hidden><dt>ID token · display_tier</dt><dd id="id-tier"></dd><dt>Access token · membership</dt><dd id="access-tier"></dd></dl><p><a href="/">Start over</a></p>
 <script>
 (async () => {
     const assert = (ok, msg) => { if (!ok) throw Error(msg); };
@@ -11,6 +11,8 @@
     const obj = s => JSON.parse(new TextDecoder().decode(b64(s)));
     const resumable = document.body.dataset.mode === 'resumable';
     const client = 'native-demo';
+    // The sample displays only these two verified, synthetic claim values.
+    const safeTier = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(value);
     const redirect = location.origin + '/callback';
     const m = await fetch('/.well-known/openid-configuration').then(r => r.json());
     // Pin the actual local profile, not the engine's generic defaults.
@@ -51,7 +53,12 @@
     if (location.pathname === '/') {
         const start = document.getElementById('start');
         start.hidden = false;
-        const automatic = new URLSearchParams(location.search).get('auto') === '1';
+        const options = new URLSearchParams(location.search);
+        const automatic = options.get('auto') === '1';
+        // In automated tests the expected value is provided independently of the server.
+        // Manual sign-in verifies and displays the actual signed sample values.
+        const expectedTier = automatic ? (options.get('expected-tier') ?? 'gold') : null;
+        assert(expectedTier === null || safeTier(expectedTier), 'invalid test expectation');
         if (automatic && resumable) sessionStorage.setItem('auto-journey', '1');
         else sessionStorage.removeItem('auto-journey');
         sessionStorage.removeItem('previous-csrf');
@@ -62,7 +69,7 @@
         start.disabled = true;
         document.getElementById('status').textContent = 'Running synthetic sign-in…';
         const verifier = random(), state = random(), nonce = random();
-        sessionStorage.setItem('test-request', JSON.stringify({verifier, state, nonce}));
+        sessionStorage.setItem('test-request', JSON.stringify({verifier, state, nonce, expectedTier}));
         const challenge = encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
         const url = new URL(m.authorization_endpoint);
         url.search = new URLSearchParams({client_id:client,redirect_uri:redirect,response_type:'code',
@@ -105,15 +112,21 @@
     assert(claims.iss === m.issuer && (claims.aud === client || (Array.isArray(claims.aud) && claims.aud.length === 1 && claims.aud[0] === client))
         && claims.sub === (resumable ? 'mock-external-user' : 'native-synthetic-user') && claims.nonce === saved.nonce
         && Number.isInteger(claims.exp) && claims.exp > now && Number.isInteger(claims.iat), 'claims');
-    assert(claims.display_tier === 'gold' && !Object.hasOwn(claims, 'membership'), 'ID token claim separation');
+    assert(safeTier(claims.display_tier) && !Object.hasOwn(claims, 'membership'), 'ID token claim separation');
     const [ah,ap,signature] = t.access_token.split('.');
     const accessHead = obj(ah), accessClaims = obj(ap);
     assert(accessHead.alg === 'RS256' && accessHead.kid === head.kid, 'access algorithm/key');
     assert(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64(signature), new TextEncoder().encode(ah+'.'+ap)), 'access signature');
-    assert(accessClaims.membership === 'gold' && !Object.hasOwn(accessClaims, 'display_tier'), 'access token claim separation');
+    assert(safeTier(accessClaims.membership) && !Object.hasOwn(accessClaims, 'display_tier'), 'access token claim separation');
+    assert(accessClaims.membership === claims.display_tier, 'sample tiers disagree');
+    assert(saved.expectedTier === null || (safeTier(saved.expectedTier) && claims.display_tier === saved.expectedTier), 'unexpected signed tier');
     const replay = await fetch(m.token_endpoint, {method:'POST',body:params});
     assert(replay.status === 400 && (await replay.json()).error === 'invalid_grant', 'replay');
     document.getElementById('status').textContent = 'Synthetic identity and separated custom claims verified using browser Web Crypto.';
+    document.getElementById('id-tier').textContent = claims.display_tier;
+    document.getElementById('access-tier').textContent = accessClaims.membership;
+    document.getElementById('verified-claims').hidden = false;
+    document.body.dataset.tier = claims.display_tier;
     document.body.dataset.journey = resumable ? 'resumed' : 'direct';
     document.body.dataset.result = 'verified';
 })().catch(err => {
