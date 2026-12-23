@@ -89,10 +89,23 @@ cancellation and observed expiry on the server-owned pending operation ID.
 Only valid continuation requests are attributed. Successful code exchange is
 linked to that operation. Cancelled or waiting journeys are shown separately
 from verified token exchanges. Abandoned checkpoints are marked expired only
-when the host observes expiry; no background timer or live streaming is added.
+when the host observes expiry; no background expiry timer is added.
 Older generated apps must regenerate or explicitly adopt the new template.
-Recorded event order and operation ID are shown in the details. The view is a
-snapshot, not a live stream: re-run the command to refresh. Malformed input fails closed without writing or exposing a snapshot.
+Recorded event order and operation ID are shown in the details. The default view is a snapshot: re-run the command to refresh. For a live local view, run in a second terminal after starting the development app:
+
+~~~sh
+forma inspect --ui --watch
+~~~
+
+Watch updates the private HTML file atomically once per second and the browser
+automatically reloads it. The newest observed operation appears first and the
+latest recorded event is outlined. Fast transitions may occur between refreshes;
+the full bounded trace remains available. The watch file has no HTTP listener,
+scripts or external assets. Because the page reloads, expanded details and tab
+selection may reset; use a separate static snapshot to inspect them. Ctrl-C stops
+the watcher; the displayed last-check time then stops advancing. Remove the
+watch file when no longer needed. Invalid traces stop the watcher and withdraw
+its view; no malformed content is rendered. `--no-open` also works with watch.
 The default synthetic starter and production engine selection are unchanged.
 
 The generated app includes a required synthetic subject check and a conditional

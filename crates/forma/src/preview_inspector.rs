@@ -651,9 +651,9 @@ fn flow_node(
             event.step == step && outcome.is_none_or(|value| event.outcome == value)
         })
         .collect();
-    if let Some((_, last)) = matches.last() {
+    if let Some((index, last)) = matches.last() {
         // Only static labels and validated enum-like events are interpolated.
-        write!(html, "<details class=\"flow-node {}\" data-node=\"{key}\" data-observed=\"true\"><summary><span class=\"node-indicator\" aria-hidden=\"true\"></span><span class=\"node-title\">{name}</span><span class=\"node-state\">{}</span></summary><ul class=\"node-evidence\">", last.outcome, last.outcome).expect("write to string");
+        write!(html, "<details class=\"flow-node {}\" data-node=\"{key}\" data-observed=\"true\" data-event=\"{index}\"><summary><span class=\"node-indicator\" aria-hidden=\"true\"></span><span class=\"node-title\">{name}</span><span class=\"node-state\">{}</span></summary><ul class=\"node-evidence\">", last.outcome, last.outcome).expect("write to string");
         for (index, event) in matches {
             write!(
                 html,
@@ -932,6 +932,10 @@ fn flow_diagram(
 }
 
 fn render_ui(events: &Snapshot) -> String {
+    render_ui_mode(events, None)
+}
+
+fn render_ui_mode(events: &Snapshot, checked: Option<Duration>) -> String {
     use std::{collections::BTreeMap, fmt::Write as _};
     let mut html = String::from(include_str!("preview_inspector_header.html"));
     let mut operations = BTreeMap::<(u64, bool), Vec<(usize, &Event)>>::new();
@@ -944,12 +948,36 @@ fn render_ui(events: &Snapshot) -> String {
             .or_default()
             .push((index + 1, event));
     }
+    if let Some(checked) = checked {
+        let seconds = checked.as_secs() % 86_400;
+        let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+        let style = format!(
+            "<meta http-equiv=\"refresh\" content=\"1\"><style>.flow-node[data-event=\"{}\"]{{outline:2px solid currentColor;outline-offset:3px}}.flow-node[data-event=\"{}\"] .node-title:before{{content:'Latest · ';font-weight:400}}</style>",
+            events.len(),
+            events.len()
+        );
+        html = html.replacen("</head>", &format!("{style}</head>"), 1);
+        html = html.replacen(
+            "Re-run <code>forma inspect --ui</code> to refresh.",
+            &format!("Auto-refreshes each second while the watch command runs. Last checked {hour:02}:{minute:02}:{second:02} UTC. Latest marks a recorded event, not an in-flight call. Open a separate snapshot to inspect details without refresh."),
+            1,
+        );
+        html = html.replacen("<h1>Inspector</h1>", "<h1>Live Inspector</h1>", 1);
+        html = html.replacen(
+            "<title>Forma Inspector</title>",
+            &format!(
+                "<title>Forma Live Inspector · {} events</title>",
+                events.len()
+            ),
+            1,
+        );
+    }
     let rejected = events.iter().filter(|e| e.outcome == "rejected").count();
     let journeys = operations.keys().filter(|(_, linked)| *linked).count();
     write!(html, "<section class=\"metrics\" aria-label=\"Snapshot summary\"><div><span>Verified journeys</span><strong>{journeys}</strong></div><div><span>Events</span><strong>{}</strong></div><div><span>Rejected events</span><strong>{rejected}</strong></div></section>", events.len()).expect("write to string");
     html.push_str("<input class=\"view-switch\" type=\"radio\" name=\"view\" id=\"view-flow\" checked><input class=\"view-switch\" type=\"radio\" name=\"view\" id=\"view-trace\"><nav class=\"view-tabs\" aria-label=\"Inspector view\"><label for=\"view-flow\">Flow</label><label for=\"view-trace\">Trace</label></nav><section class=\"flow-view\" aria-label=\"Flow view\"><div class=\"view-heading\"><h2>Authentication flow</h2><span class=\"legend\"><i></i> Observed <i class=\"ghost-marker\"></i> Not observed</span></div>");
     if operations.is_empty() {
-        html.push_str("<p class=\"empty\">No completed events recorded yet. Run a login, then create a new snapshot.</p>");
+        html.push_str(if checked.is_some() { "<p class=\"empty\">No completed events recorded yet. Start a login.</p>" } else { "<p class=\"empty\">No completed events recorded yet. Run a login, then create a new snapshot.</p>" });
     }
     for id in events.plans.keys() {
         if !operations.keys().any(|(op, _)| op == id) {
@@ -957,7 +985,13 @@ fn render_ui(events: &Snapshot) -> String {
         }
     }
     // Render graphs from the same validated operation grouping as the trace.
-    for (&(id, linked), entries) in &operations {
+    let mut graphs: Vec<_> = operations.iter().collect();
+    if checked.is_some() {
+        graphs.sort_by_key(|(key, entries)| {
+            std::cmp::Reverse((entries.last().map(|(index, _)| *index).unwrap_or(0), key.0))
+        });
+    }
+    for (&(id, linked), entries) in graphs {
         let external = entries
             .iter()
             .any(|(_, event)| event.step == "external provider start");
@@ -1050,6 +1084,82 @@ pub fn inspect_ui(project: &Path) -> io::Result<PathBuf> {
         .open(&path)?
         .write_all(render_ui(&events).as_bytes())?;
     Ok(path)
+}
+
+/// A unique, private watch file for the current CLI session. No listener or script.
+pub struct LiveInspector {
+    project: PathBuf,
+    path: PathBuf,
+}
+
+impl LiveInspector {
+    /// Start after the runtime has created a trace. Existing files are never reused.
+    pub fn start(project: &Path) -> io::Result<Self> {
+        let events = read_events(project)?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?;
+        let path = directory(project).join(format!(
+            "inspector-live-{:032}-{}.html",
+            now.as_nanos(),
+            std::process::id()
+        ));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&path)?;
+        if let Err(error) = file.write_all(render_ui_mode(&events, Some(now)).as_bytes()) {
+            let _ = fs::remove_file(&path);
+            return Err(error);
+        }
+        Ok(Self {
+            project: project.to_path_buf(),
+            path,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Validate again before publishing, replacing atomically instead of truncating
+    /// the browser's page. On a read or write failure, withdraw the stale view.
+    pub fn refresh(&self) -> io::Result<()> {
+        let result = (|| {
+            let events = read_events(&self.project)?;
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(io::Error::other)?;
+            let temporary = self.path.with_extension("tmp");
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&temporary)?;
+            let result = file
+                .write_all(render_ui_mode(&events, Some(now)).as_bytes())
+                .and_then(|()| {
+                    drop(file);
+                    fs::rename(&temporary, &self.path)
+                });
+            if result.is_err() {
+                let _ = fs::remove_file(&temporary);
+            }
+            result
+        })();
+        if result.is_err() {
+            // Do not continue presenting a previously valid run as current.
+            let _ = fs::remove_file(&self.path);
+        }
+        result
+    }
 }
 
 #[cfg(test)]
@@ -1301,6 +1411,100 @@ mod tests {
             .path();
         assert!(fs::metadata(&path).unwrap().len() <= MAX_FILE_BYTES);
         assert!(parse(&fs::read_to_string(path).unwrap()).is_ok());
+        fs::remove_dir_all(project).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn live_view_is_private_updates_and_withdraws_on_corrupt_trace() {
+        use std::os::unix::fs::PermissionsExt;
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let project = std::env::temp_dir().join(format!("forma-live-view-{stamp}"));
+        fs::create_dir(&project).unwrap();
+        let trace = PreviewTrace::create(&project).unwrap();
+        let op = trace.operation();
+        let live = LiveInspector::start(&project).unwrap();
+        let snapshot = inspect_ui(&project).unwrap();
+        assert_ne!(live.path(), snapshot);
+        assert!(
+            fs::read_to_string(&snapshot)
+                .unwrap()
+                .contains("No completed events")
+        );
+        assert!(
+            fs::read_to_string(live.path())
+                .unwrap()
+                .contains("http-equiv=\"refresh\" content=\"1\"")
+        );
+        trace.record(
+            op,
+            PreviewStep::ExternalProviderStart,
+            PreviewOutcome::Waiting,
+            Duration::ZERO,
+        );
+        live.refresh().unwrap();
+        let html = fs::read_to_string(live.path()).unwrap();
+        assert!(
+            html.contains("data-node=\"provider-start\" data-observed=\"true\" data-event=\"1\"")
+        );
+        assert!(html.contains("Forma Live Inspector · 1 events"));
+        assert!(html.contains("data-event=\"1\"]{outline"));
+        assert_eq!(
+            fs::metadata(live.path()).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        trace.record(
+            op,
+            PreviewStep::JourneyCancel,
+            PreviewOutcome::Cancelled,
+            Duration::ZERO,
+        );
+        live.refresh().unwrap();
+        let html = fs::read_to_string(live.path()).unwrap();
+        assert!(
+            html.contains(
+                "data-node=\"provider-cancelled\" data-observed=\"true\" data-event=\"2\""
+            )
+        );
+        assert!(html.contains("data-event=\"2\"]{outline"));
+        assert!(
+            fs::read_to_string(snapshot)
+                .unwrap()
+                .contains("No completed events")
+        );
+        let newest = PreviewTrace::create(&project).unwrap();
+        newest.record(
+            newest.operation(),
+            PreviewStep::TokenExchange,
+            PreviewOutcome::Rejected,
+            Duration::ZERO,
+        );
+        live.refresh().unwrap();
+        assert!(
+            !fs::read_to_string(live.path())
+                .unwrap()
+                .contains("provider-cancelled")
+        );
+        let path = fs::read_dir(directory(&project))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_str().is_some_and(valid_name))
+            .map(|entry| entry.path())
+            .max()
+            .unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(path)
+            .unwrap()
+            .write_all(b"1 SECRET accepted 0\n")
+            .unwrap();
+        assert!(live.refresh().is_err());
+        assert!(!live.path().exists());
+        drop(newest);
+        drop(trace);
         fs::remove_dir_all(project).unwrap();
     }
 
