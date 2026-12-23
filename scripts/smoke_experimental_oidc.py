@@ -58,48 +58,74 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     if subprocess.run([str(cli), "inspect"], cwd=project, env=env,
                       capture_output=True).returncode == 0:
         raise SystemExit("Experimental inspector must fail explicitly until integrated")
-    with (work / "dev.log").open("w+") as log:
-        start = time.monotonic()
-        server = subprocess.Popen([str(cli), "dev"], cwd=project, env=env,
-                                  stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        try:
-            url = None
-            for _ in range(600):
-                log.seek(0)
-                match = re.search(r"^Forma synthetic development preview: (http://127\.0\.0\.1:[0-9]+/)$",
-                                  log.read(), re.MULTILINE)
-                if match:
-                    url = match.group(1)
-                    break
-                if server.poll() is not None:
-                    raise RuntimeError("forma dev exited before listening")
-                time.sleep(0.1)
-            if not url:
-                raise RuntimeError("No loopback startup URL")
-            startup = time.monotonic() - start
-            browser = subprocess.run(
-                [chrome, "--headless", "--no-sandbox", "--disable-gpu",
-                 "--disable-dev-shm-usage", "--disable-background-networking",
-                 "--no-first-run", "--no-default-browser-check",
-                 "--virtual-time-budget=15000", "--dump-dom",
-                 f"--user-data-dir={work / 'chrome'}", url + "?auto=1"],
-                capture_output=True, text=True, timeout=60, check=True, env=env)
-            if ('data-result="verified"' not in browser.stdout or
-                    'data-journey="direct"' not in browser.stdout):
-                reason = re.search(r'data-reason="([^"]*)"', browser.stdout)
-                raise RuntimeError("Browser did not verify synthetic login: " +
-                                   (reason.group(1) if reason else "no verification marker"))
-            warm = time.monotonic() - start
-            build_kind = "cached" if args.reuse_target else "cold target"
-            print(f"CLI build: {cli_build:.1f}s; scaffold: {scaffold:.1f}s; "
-                  f"{build_kind} application build: {compile_seconds:.1f}s; "
-                  f"warm startup: {startup:.1f}s; warm browser login: {warm:.1f}s")
-            print("Generated starter: independent browser verification and replay denial passed.")
-        finally:
-            if server.poll() is None:
-                os.killpg(server.pid, signal.SIGTERM)
-                try:
-                    server.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    os.killpg(server.pid, signal.SIGKILL)
-                    server.wait()
+    def verify_login(expected_tier, should_pass=True):
+        attempt = expected_tier if should_pass else "mismatch-" + expected_tier
+        with (work / f"dev-{attempt}.log").open("w+") as log:
+            start = time.monotonic()
+            server = subprocess.Popen([str(cli), "dev"], cwd=project, env=env,
+                                      stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                url = None
+                for _ in range(600):
+                    log.seek(0)
+                    match = re.search(r"^Forma synthetic development preview: (http://127\.0\.0\.1:[0-9]+/)$",
+                                      log.read(), re.MULTILINE)
+                    if match:
+                        url = match.group(1)
+                        break
+                    if server.poll() is not None:
+                        raise RuntimeError("forma dev exited before listening")
+                    time.sleep(0.1)
+                if not url:
+                    raise RuntimeError("No loopback startup URL")
+                startup = time.monotonic() - start
+                browser = subprocess.run(
+                    [chrome, "--headless", "--no-sandbox", "--disable-gpu",
+                     "--disable-dev-shm-usage", "--disable-background-networking",
+                     "--no-first-run", "--no-default-browser-check",
+                     "--virtual-time-budget=15000", "--dump-dom",
+                     f"--user-data-dir={work / ('chrome-' + attempt)}",
+                     url + "?auto=1&expected-tier=" + expected_tier],
+                    capture_output=True, text=True, timeout=60, check=True, env=env)
+                if not should_pass:
+                    if ('data-result="failed"' not in browser.stdout or
+                            'data-reason="unexpected signed tier"' not in browser.stdout):
+                        raise RuntimeError("Independent mismatched-tier check did not fail as expected")
+                    print("Independent mismatched-tier assertion rejected stale expectation.")
+                    return None
+                if ('data-result="verified"' not in browser.stdout or
+                        'data-journey="direct"' not in browser.stdout or
+                        f'data-tier="{expected_tier}"' not in browser.stdout):
+                    reason = re.search(r'data-reason="([^"]*)"', browser.stdout)
+                    raise RuntimeError("Browser did not verify synthetic login: " +
+                                       (reason.group(1) if reason else "no verification marker"))
+                warm = time.monotonic() - start
+                print(f"Verified signed tier {expected_tier}: startup {startup:.1f}s; browser login {warm:.1f}s")
+                return startup, warm
+            finally:
+                if server.poll() is None:
+                    os.killpg(server.pid, signal.SIGTERM)
+                    try:
+                        server.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(server.pid, signal.SIGKILL)
+                        server.wait()
+
+    startup, warm = verify_login("gold")
+    build_kind = "cached" if args.reuse_target else "cold target"
+    print(f"CLI build: {cli_build:.1f}s; scaffold: {scaffold:.1f}s; "
+          f"{build_kind} application build: {compile_seconds:.1f}s; "
+          f"warm startup: {startup:.1f}s; warm browser login: {warm:.1f}s")
+    print("Generated starter: independent browser verification and replay denial passed.")
+
+    # Edit only the generated developer-owned application; no change to the runtime or browser.
+    source = project / "src/main.rs"
+    content = source.read_text()
+    old_tier = 'const MEMBERSHIP_TIER: &str = "gold";'
+    if content.count(old_tier) != 1:
+        raise RuntimeError("Starter must expose exactly one editable membership tier")
+    source.write_text(content.replace(old_tier, 'const MEMBERSHIP_TIER: &str = "silver";'))
+    run([str(cli), "test"], project)
+    verify_login("silver")
+    verify_login("gold", should_pass=False)
+    print("Developer-edited claim verified: gold to silver in both separately signed tokens.")

@@ -13,6 +13,9 @@ impl SyntheticAuthentication for Login {
     }
 }
 
+// Change this synthetic tier, restart forma dev, and sign in again.
+const MEMBERSHIP_TIER: &str = "gold";
+
 struct Membership;
 impl SyntheticGrantEnrichment for Membership {
     async fn enrich_grant(
@@ -29,12 +32,12 @@ fn membership(profile: bool) -> Result<SyntheticClaims, LocalError> {
         claims.insert(
             ClaimTarget::AccessToken,
             "membership",
-            ClaimValue::Text("gold".into()),
+            ClaimValue::Text(MEMBERSHIP_TIER.into()),
         )?;
         claims.insert(
             ClaimTarget::IdToken,
             "display_tier",
-            ClaimValue::Text("gold".into()),
+            ClaimValue::Text(MEMBERSHIP_TIER.into()),
         )?;
     }
     Ok(claims)
@@ -45,11 +48,11 @@ fn separates_claims_and_requires_profile() {
     let claims = membership(true).unwrap();
     assert_eq!(
         claims.get(ClaimTarget::AccessToken, "membership"),
-        Some(&ClaimValue::Text("gold".into()))
+        Some(&ClaimValue::Text(MEMBERSHIP_TIER.into()))
     );
     assert_eq!(
         claims.get(ClaimTarget::IdToken, "display_tier"),
-        Some(&ClaimValue::Text("gold".into()))
+        Some(&ClaimValue::Text(MEMBERSHIP_TIER.into()))
     );
     assert!(claims.get(ClaimTarget::IdToken, "membership").is_none());
     assert!(

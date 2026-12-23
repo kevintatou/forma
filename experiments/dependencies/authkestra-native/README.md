@@ -43,3 +43,17 @@ It reports cold-target compilation separately from warm startup and login; a cac
 retest can use `--reuse-target PATH`. No default engine promotion, released CLI or
 production readiness is implied. The current checked-in engine pin remains experimental
 and may fail strict audit until a signed, qualified replacement is approved.
+
+### Edit and verify a claim
+
+In the generated application's `src/main.rs`, change `MEMBERSHIP_TIER` from
+`"gold"` to `"silver"`. Stop and restart `forma dev`, open the printed loopback
+URL, and start sign-in again. The local browser fixture displays the two
+independently signature-verified synthetic tier values, not the raw tokens.
+The sample accepts a short alphanumeric tier (with underscore or hyphen);
+other claim keys and arbitrary identity data are outside this fixture.
+
+The automated starter test edits only the generated application, rebuilds,
+checks both independently signed values against the explicit new expectation,
+and verifies that a stale expectation fails. This is a local synthetic
+development demonstration, not production hot reload or a general claims viewer.
