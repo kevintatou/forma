@@ -1,0 +1,105 @@
+"""Run the opt-in source checkout starter against the isolated bridge.
+
+No production traffic or identity; the browser independently verifies signed
+synthetic tokens. Cold compilation and warm sign-in are reported separately.
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import tomllib
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--reuse-target", type=Path, help="Reuse a Cargo target directory for an explicitly warm build")
+args = parser.parse_args()
+root = Path(__file__).resolve().parents[1]
+runtime = root / "experiments/dependencies/authkestra-native"
+chrome = next((p for n in ("google-chrome", "google-chrome-stable", "chromium")
+               if (p := shutil.which(n))), None)
+if chrome is None:
+    raise SystemExit("Install Chrome/Chromium to run the browser smoke test")
+env = dict(os.environ)
+env.pop("CARGO_TARGET_DIR", None)
+
+def run(args, cwd):
+    subprocess.run(args, cwd=cwd, env=env, check=True)
+
+start = time.monotonic()
+run(["cargo", "build", "--locked", "-p", "forma", "--bin", "forma"], root)
+cli = root / "target/debug/forma"
+cli_build = time.monotonic() - start
+with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
+    work = Path(directory)
+    project = work / "first-login"
+    start = time.monotonic()
+    run([str(cli), "new", "first-login", "--experimental-oidc-runtime-path", str(runtime)], work)
+    scaffold = time.monotonic() - start
+    # Audit the generated project, not just the bridge's own lockfile.
+    tree = subprocess.check_output(["cargo", "tree", "--locked", "-e", "all"], cwd=project, env=env, text=True)
+    if re.search(r"(^|[\s])chrono v[0-9]", tree):
+        raise SystemExit("Active Chrono dependency in generated app")
+    policy, replaced = re.subn(r"(?ms)^ignore = \[.*?^\]$", "ignore = []", (root / "deny.toml").read_text())
+    if replaced != 1 or tomllib.loads(policy)["advisories"]["ignore"] != []:
+        raise SystemExit("Unexpected advisory policy format")
+    (project / "deny.toml").write_text(policy)
+    run(["cargo", "deny", "--locked", "check"], project)
+    if args.reuse_target:
+        env["CARGO_TARGET_DIR"] = str(args.reuse_target.resolve())
+    start = time.monotonic()
+    run(["cargo", "build", "--locked"], project)
+    compile_seconds = time.monotonic() - start
+    run([str(cli), "test"], project)
+    run(["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"], project)
+    if subprocess.run([str(cli), "inspect"], cwd=project, env=env,
+                      capture_output=True).returncode == 0:
+        raise SystemExit("Experimental inspector must fail explicitly until integrated")
+    with (work / "dev.log").open("w+") as log:
+        start = time.monotonic()
+        server = subprocess.Popen([str(cli), "dev"], cwd=project, env=env,
+                                  stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            url = None
+            for _ in range(600):
+                log.seek(0)
+                match = re.search(r"^Forma synthetic development preview: (http://127\.0\.0\.1:[0-9]+/)$",
+                                  log.read(), re.MULTILINE)
+                if match:
+                    url = match.group(1)
+                    break
+                if server.poll() is not None:
+                    raise RuntimeError("forma dev exited before listening")
+                time.sleep(0.1)
+            if not url:
+                raise RuntimeError("No loopback startup URL")
+            startup = time.monotonic() - start
+            browser = subprocess.run(
+                [chrome, "--headless", "--no-sandbox", "--disable-gpu",
+                 "--disable-dev-shm-usage", "--disable-background-networking",
+                 "--no-first-run", "--no-default-browser-check",
+                 "--virtual-time-budget=15000", "--dump-dom",
+                 f"--user-data-dir={work / 'chrome'}", url + "?auto=1"],
+                capture_output=True, text=True, timeout=60, check=True, env=env)
+            if ('data-result="verified"' not in browser.stdout or
+                    'data-journey="direct"' not in browser.stdout):
+                reason = re.search(r'data-reason="([^"]*)"', browser.stdout)
+                raise RuntimeError("Browser did not verify synthetic login: " +
+                                   (reason.group(1) if reason else "no verification marker"))
+            warm = time.monotonic() - start
+            build_kind = "cached" if args.reuse_target else "cold target"
+            print(f"CLI build: {cli_build:.1f}s; scaffold: {scaffold:.1f}s; "
+                  f"{build_kind} application build: {compile_seconds:.1f}s; "
+                  f"warm startup: {startup:.1f}s; warm browser login: {warm:.1f}s")
+            print("Generated starter: independent browser verification and replay denial passed.")
+        finally:
+            if server.poll() is None:
+                os.killpg(server.pid, signal.SIGTERM)
+                try:
+                    server.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(server.pid, signal.SIGKILL)
+                    server.wait()

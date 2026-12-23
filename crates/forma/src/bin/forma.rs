@@ -6,8 +6,9 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "Forma source preview (synthetic only; no HTTP server or tokens)\n\
+const HELP: &str = "Forma source preview (synthetic identities only)\n\
     forma new NAME [--sdk-path PATH]\n\
+    forma new NAME --experimental-oidc-runtime-path PATH\n\
     forma dev\n\
     forma test\n\
     forma inspect\n\
@@ -46,7 +47,7 @@ fn cargo(project: &Path, arguments: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn scaffold(name: &str, sdk: &Path) -> Result<()> {
+fn scaffold(name: &str, sdk: &Path, runtime: Option<&Path>) -> Result<()> {
     if !valid_name(name) {
         return Err(
             "use a lowercase project name with letters, digits and hyphens (not forma or test)"
@@ -62,24 +63,68 @@ fn scaffold(name: &str, sdk: &Path) -> Result<()> {
         return Err("SDK path contains control characters".into());
     }
     let sdk = sdk.replace('\\', "\\\\").replace('"', "\\\"");
+    let runtime = runtime
+        .map(|path| -> Result<String> {
+            let path = path.canonicalize()?;
+            if !path.join("Cargo.toml").is_file() || !path.join("src/lib.rs").is_file() {
+                return Err(
+                    "runtime path must point to the isolated native OIDC bridge crate".into(),
+                );
+            }
+            let path = path.to_str().ok_or("runtime path must be UTF-8")?;
+            if path.chars().any(char::is_control) {
+                return Err("runtime path contains control characters".into());
+            }
+            Ok(path.replace('\\', "\\\\").replace('"', "\\\""))
+        })
+        .transpose()?;
     let project = Path::new(name);
     // Never overwrite or merge into an existing directory, including symlinks.
     fs::create_dir(project)?;
     fs::create_dir(project.join("src"))?;
+    let runtime_line = runtime
+        .as_ref()
+        .map(|path| {
+            format!(
+                "forma-native-authkestra-bridge = {{ path = \"{path}\", version = \"=0.0.0\" }}\n"
+            )
+        })
+        .unwrap_or_default();
+    let sample_license = if runtime.is_some() {
+        "license = \"Apache-2.0\"\n"
+    } else {
+        ""
+    };
     let manifest = format!(
-        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[dependencies]\nforma = {{ path = \"{sdk}\", version = \"=0.1.0\" }}\n\n[lints.rust]\nunsafe_code = \"forbid\"\n"
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{sample_license}publish = false\n\n[workspace]\n\n[dependencies]\nforma = {{ path = \"{sdk}\", version = \"=0.1.0\" }}\n{runtime_line}\n[lints.rust]\nunsafe_code = \"forbid\"\n"
     );
     write_new(&project.join("Cargo.toml"), &manifest)?;
     write_new(
         &project.join("src/main.rs"),
-        include_str!("../../templates/main.rs"),
+        if runtime.is_some() {
+            include_str!("../../templates/experimental_oidc.rs")
+        } else {
+            include_str!("../../templates/main.rs")
+        },
     )?;
     write_new(
         &project.join("rust-toolchain.toml"),
         include_str!("../../../../rust-toolchain.toml"),
     )?;
     write_new(&project.join(".gitignore"), "/target/\n")?;
-    cargo(project, &["generate-lockfile", "--offline"])?;
+    if runtime.is_some() {
+        write_new(
+            &project.join("LICENSE"),
+            include_str!("../../../../LICENSE"),
+        )?;
+        write_new(
+            &project.join(".forma-experimental-oidc"),
+            "localhost synthetic OIDC experiment\n",
+        )?;
+        cargo(project, &["generate-lockfile"])?;
+    } else {
+        cargo(project, &["generate-lockfile", "--offline"])?;
+    }
     println!("Created {name}. Run: cd {name} && forma dev");
     Ok(())
 }
@@ -89,15 +134,32 @@ fn run(args: &[String]) -> Result<()> {
         [] => println!("{HELP}"),
         [command] if command == "--help" || command == "-h" => println!("{HELP}"),
         [command, name] if command == "new" => {
-            scaffold(name, Path::new(env!("CARGO_MANIFEST_DIR")))?;
+            scaffold(name, Path::new(env!("CARGO_MANIFEST_DIR")), None)?;
         }
         [command, name, flag, sdk] if command == "new" && flag == "--sdk-path" => {
-            scaffold(name, &PathBuf::from(sdk))?;
+            scaffold(name, &PathBuf::from(sdk), None)?;
+        }
+        [command, name, flag, runtime]
+            if command == "new" && flag == "--experimental-oidc-runtime-path" =>
+        {
+            scaffold(
+                name,
+                Path::new(env!("CARGO_MANIFEST_DIR")),
+                Some(Path::new(runtime)),
+            )?;
         }
         [command] if matches!(command.as_str(), "dev" | "inspect" | "test") => {
             let project = env::current_dir()?;
             if !project.join("Cargo.toml").is_file() || !project.join("Cargo.lock").is_file() {
                 return Err("run this command from a generated Forma project".into());
+            }
+            if project.join(".forma-experimental-oidc").is_file() {
+                println!("Forma experimental OIDC preview — localhost only, synthetic identities");
+                return match command.as_str() {
+                    "dev" => cargo(&project, &["run", "--locked"]),
+                    "test" => cargo(&project, &["test", "--locked"]),
+                    _ => Err("Inspector is not integrated into the OIDC experiment yet".into()),
+                };
             }
             println!("Forma synthetic source preview — no real authentication or token issuance");
             match command.as_str() {

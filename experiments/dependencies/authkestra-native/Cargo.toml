@@ -7,7 +7,7 @@ license = "Apache-2.0"
 
 [workspace]
 
-[dev-dependencies]
+[dependencies]
 forma = { version = "=0.1.0", path = "../../../crates/forma" }
 # Pinned to a commit (not a branch) on Kevin's reviewed fork for
 # reproducibility. This commit carries the reviewed fixes for

@@ -4,6 +4,7 @@ on:
     paths:
       - 'experiments/dependencies/authkestra-native/**'
       - '.github/workflows/native-authkestra-bridge.yml'
+      - 'scripts/smoke_experimental_oidc.py'
       - 'crates/forma/**'
   workflow_dispatch:
 permissions:
@@ -57,6 +58,13 @@ jobs:
           timeout 45s "$chrome" --headless --no-sandbox --disable-gpu --disable-dev-shm-usage --disable-background-networking --no-first-run --no-default-browser-check --virtual-time-budget=15000 --dump-dom "--user-data-dir=$profile" "${url}?auto=1" > quickstart-dom.html
           grep -q 'data-result="verified"' quickstart-dom.html
           echo 'Runnable quickstart: browser verified synthetic identity and rejected replay.'
+      - name: Generate and verify developer-owned OIDC starter
+        if: '!cancelled()'
+        working-directory: .
+        run: |
+          set -euo pipefail
+          cargo install cargo-deny --version 0.20.2 --locked
+          python3 scripts/smoke_experimental_oidc.py
       - name: Retain evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

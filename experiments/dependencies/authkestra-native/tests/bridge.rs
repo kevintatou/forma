@@ -423,3 +423,15 @@ mod browser {
 }
 
 mod resumable;
+
+#[tokio::test]
+async fn developer_router_accepts_explicit_enrichment() {
+    let address = ([127, 0, 0, 1], 8080).into();
+    let _router = support::router_with_provider(
+        app_on(false, address),
+        REDIRECT.trim_end_matches("/callback"),
+        false,
+        DemoGrantEnrichment,
+    )
+    .await;
+}
