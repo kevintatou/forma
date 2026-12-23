@@ -503,12 +503,13 @@ pub(crate) async fn router_with_trace<
     issuer: &str,
     provider: E,
     trace: Option<PreviewTrace>,
+    resumable: bool,
 ) -> Router {
     if trace.is_none() {
-        return router_with_provider(app, issuer, false, provider).await;
+        return router_with_provider(app, issuer, resumable, provider).await;
     }
     let (config, store, tokens) = engine_at_with_provider(&app, issuer, provider).await;
-    host_router(app, config, store, tokens, false, trace)
+    host_router(app, config, store, tokens, resumable, trace)
 }
 
 fn host_router<A: SyntheticAuthentication + 'static>(

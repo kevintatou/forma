@@ -4,6 +4,10 @@ No production traffic or identity; the browser independently verifies signed
 synthetic tokens. Cold compilation and warm sign-in are reported separately.
 """
 import argparse
+import http.cookiejar
+import urllib.error
+import urllib.parse
+import urllib.request
 import os
 from pathlib import Path
 import re
@@ -58,11 +62,11 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     if subprocess.run([str(cli), "inspect"], cwd=project, env=env,
                       capture_output=True).returncode == 0:
         raise SystemExit("Inspector must fail explicitly before a trace exists")
-    def verify_login(expected_tier, should_pass=True):
-        attempt = expected_tier if should_pass else "mismatch-" + expected_tier
+    def verify_login(expected_tier, should_pass=True, resumed=False):
+        attempt = ("resumed-" if resumed else "") + (expected_tier if should_pass else "mismatch-" + expected_tier)
         with (work / f"dev-{attempt}.log").open("w+") as log:
             start = time.monotonic()
-            server = subprocess.Popen([str(cli), "dev"], cwd=project, env=env,
+            server = subprocess.Popen([str(cli), "dev"] + (["--mock-external"] if resumed else []), cwd=project, env=env,
                                       stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             try:
                 url = None
@@ -94,7 +98,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                     print("Independent mismatched-tier assertion rejected stale expectation.")
                     return None
                 if ('data-result="verified"' not in browser.stdout or
-                        'data-journey="direct"' not in browser.stdout or
+                        ('data-journey="resumed"' if resumed else 'data-journey="direct"') not in browser.stdout or
                         f'data-tier="{expected_tier}"' not in browser.stdout):
                     reason = re.search(r'data-reason="([^"]*)"', browser.stdout)
                     raise RuntimeError("Browser did not verify synthetic login: " +
@@ -103,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                 trace = subprocess.check_output([str(cli), "inspect"], cwd=project, env=env, text=True)
                 def ids(step, outcome):
                     return set(re.findall(rf"operation (\d+): {step} — {outcome} \(", trace))
-                auth = ids("authentication", "accepted") & ids("authorization redirect", "returned")
+                auth = (ids("external provider start", "waiting") & ids("external provider poll", "waiting") & ids("external provider poll", "accepted") if resumed else ids("authentication", "accepted")) & ids("authorization redirect", "returned")
                 exchange = ids("pre-sign enrichment", "accepted") & ids("token exchange", "accepted")
                 replay = ids("token exchange", "rejected")
                 if not auth or not exchange or not replay or exchange & replay or auth & exchange:
@@ -111,11 +115,54 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                 links = re.findall(r"journey (\d+): operation (\d+) \+ operation (\d+) \(verified exchange\)", trace)
                 if len(links) != 1 or links[0][0] != links[0][1] or links[0][1] not in auth or links[0][2] not in exchange or links[0][2] in replay:
                     raise RuntimeError("Inspector did not link only the successful code exchange")
+                if resumed:
+                    # Independent browser clients can be cancelled after waiting, but
+                    # invalid CSRF must not create attributable resume/cancel events.
+                    jar = http.cookiejar.CookieJar()
+                    client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
+                    params = urllib.parse.urlencode({
+                        "client_id": "native-demo",
+                        "redirect_uri": url + "callback",
+                        "response_type": "code",
+                        "scope": "openid profile",
+                        "state": "not-a-trace-state",
+                        "nonce": "not-a-trace-nonce",
+                        "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                        "code_challenge_method": "S256",
+                    })
+                    request = urllib.request.Request(url + "authorize?" + params, headers={"Sec-Fetch-Site": "same-origin"})
+                    with client.open(request, timeout=10) as waiting:
+                        waiting_html = waiting.read().decode()
+                        if waiting.status != 202:
+                            raise RuntimeError("Expected external waiting checkpoint")
+                    csrf = re.search(r'name="csrf" value="([a-f0-9]{64})"', waiting_html).group(1)
+                    before_cancel = subprocess.check_output([str(cli), "inspect"], cwd=project, env=env, text=True)
+                    def cancel(value):
+                        return client.open(urllib.request.Request(url + "continue",
+                            data=urllib.parse.urlencode({"action": "cancel", "csrf": value}).encode(),
+                            headers={"Origin": url.rstrip("/")}), timeout=10)
+                    try:
+                        with cancel("invalid"):
+                            raise RuntimeError("Invalid CSRF unexpectedly accepted")
+                    except urllib.error.HTTPError as error:
+                        if error.code != 403:
+                            raise
+                    after_invalid = subprocess.check_output([str(cli), "inspect"], cwd=project, env=env, text=True)
+                    if before_cancel != after_invalid:
+                        raise RuntimeError("Invalid CSRF appended attributable trace events")
+                    with cancel(csrf) as cancelled:
+                        if cancelled.status != 200 or "Sign-in cancelled" not in cancelled.read().decode():
+                            raise RuntimeError("Mock cancel failed")
+                    trace = subprocess.check_output([str(cli), "inspect"], cwd=project, env=env, text=True)
+                    cancelled_ids = ids("journey cancel", "cancelled")
+                    if len(cancelled_ids) != 1 or cancelled_ids & auth or not cancelled_ids <= ids("external provider start", "waiting") or csrf in trace:
+                        raise RuntimeError("Cancelled mock journey not safely separated")
+                    print("Mock journey cancellation verified; invalid CSRF left the trace unchanged.")
                 files = sorted((project / ".forma-preview").glob("run-*.events"))
                 if not files:
                     raise RuntimeError("Missing observed Inspector trace")
                 raw = files[-1].read_text()
-                if any(not re.fullmatch(r"(?:[0-9]+ (authentication|authorization_redirect|pre_sign_enrichment|token_exchange) (accepted|rejected|returned) [0-9]+|link [0-9]+ [0-9]+)", line) for line in raw.splitlines()):
+                if any(not re.fullmatch(r"(?:[0-9]+ (authentication|external_provider_start|external_provider_poll|journey_cancel|journey_expire|authorization_redirect|pre_sign_enrichment|token_exchange) (accepted|rejected|returned|waiting|cancelled|expired) [0-9]+|link [0-9]+ [0-9]+)", line) for line in raw.splitlines()):
                     raise RuntimeError("Unexpected data in Inspector storage")
                 if files[-1].stat().st_mode & 0o077:
                     raise RuntimeError("Inspector file is not private")
@@ -136,6 +183,10 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                         not any(f'aria-label="Operation {op} · unlinked"' in view for op in replay) or
                         "default-src 'none'" not in view or "<script" in view):
                     raise RuntimeError("Visual Inspector did not render all observed safe events")
+                if resumed and ('class="outcome waiting">waiting' not in view or
+                                'class="outcome cancelled">cancelled' not in view or
+                                'class="step">external provider poll' not in view):
+                    raise RuntimeError("Visual Inspector missed waiting, resumption or cancellation")
                 print("Visual Inspector: browser rendered the verified journey and independent replay rejection.")
                 print("Inspector: observed operations, pre-sign decision and replay denial verified; fixed-schema storage only.")
                 print(f"Verified signed tier {expected_tier}: startup {startup:.1f}s; browser login {warm:.1f}s")
@@ -167,6 +218,8 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     verify_login("silver")
     verify_login("gold", should_pass=False)
     print("Developer-edited claim verified: gold to silver in both separately signed tokens.")
+    verify_login("silver", resumed=True)
+    print("Resumed mock-provider OIDC journey verified end-to-end.")
 
     # The local reader never echoes corrupt or free-form trace data.
     latest = sorted((project / ".forma-preview").glob("run-*.events"))[-1]

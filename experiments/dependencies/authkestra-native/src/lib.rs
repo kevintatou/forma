@@ -37,6 +37,31 @@ where
     A: SyntheticAuthentication + 'static,
     E: SyntheticGrantEnrichment + 'static,
 {
+    run_local_mode(build, enrichment, false)
+}
+
+/// Explicit opt-in local mock external-provider fixture. No real e-ID and
+/// does not execute the developer's direct authentication component.
+pub fn run_local_with_mock_external<A, E>(
+    build: impl FnOnce(SocketAddr) -> Result<LocalApplication<A>>,
+    enrichment: E,
+) -> Result<()>
+where
+    A: SyntheticAuthentication + 'static,
+    E: SyntheticGrantEnrichment + 'static,
+{
+    run_local_mode(build, enrichment, true)
+}
+
+fn run_local_mode<A, E>(
+    build: impl FnOnce(SocketAddr) -> Result<LocalApplication<A>>,
+    enrichment: E,
+    resumable: bool,
+) -> Result<()>
+where
+    A: SyntheticAuthentication + 'static,
+    E: SyntheticGrantEnrichment + 'static,
+{
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
@@ -64,7 +89,8 @@ where
                 }
                 _ => None,
             };
-            let router = support::router_with_trace(app, &issuer, enrichment, trace).await;
+            let router =
+                support::router_with_trace(app, &issuer, enrichment, trace, resumable).await;
             serve(listener, router, &issuer).await
         })
 }

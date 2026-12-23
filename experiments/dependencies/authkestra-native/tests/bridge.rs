@@ -439,8 +439,14 @@ async fn developer_router_accepts_explicit_enrichment() {
 #[tokio::test]
 async fn traced_router_can_run_without_storage() {
     let address = ([127, 0, 0, 1], 8080).into();
-    let _router =
-        support::router_with_trace(app_on(false, address), ISSUER, DemoGrantEnrichment, None).await;
+    let _router = support::router_with_trace(
+        app_on(false, address),
+        ISSUER,
+        DemoGrantEnrichment,
+        None,
+        false,
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -462,6 +468,7 @@ async fn direct_journeys_link_reverse_order_exchanges_without_linking_replays() 
         &issuer,
         DemoGrantEnrichment,
         Some(trace),
+        false,
     )
     .await;
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

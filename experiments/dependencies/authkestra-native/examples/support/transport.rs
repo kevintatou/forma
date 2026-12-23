@@ -1,6 +1,7 @@
 //! Loopback-only synthetic browser transport. Never deploy publicly.
 use super::{
-    AuthorizeOutcome, AuthorizeRequest, Host, Shared, SyntheticAuthentication,
+    AuthorizeOutcome, AuthorizeRequest, Host, PreviewOutcome, PreviewStep, PreviewTrace, Shared,
+    SyntheticAuthentication, observe,
     resumable::{MockExternal, PendingGrant, Progress},
 };
 use axum::{
@@ -21,6 +22,7 @@ const CAPACITY: usize = 64;
 
 pub(super) struct WebPending {
     grant: PendingGrant,
+    operation: u64,
     csrf: String,
     expires: Instant,
 }
@@ -159,7 +161,19 @@ pub(super) async fn begin<A: SyntheticAuthentication>(
         return private(StatusCode::FORBIDDEN.into_response());
     }
     let now = Instant::now();
-    host.pending.retain(|_, entry| entry.expires > now);
+    let trace = host.trace.clone();
+    host.pending.retain(|_, entry| {
+        let live = entry.expires > now;
+        if !live && let Some(trace) = &trace {
+            trace.record(
+                entry.operation,
+                PreviewStep::JourneyExpire,
+                PreviewOutcome::Expired,
+                Duration::ZERO,
+            );
+        }
+        live
+    });
     if host.pending.len() >= CAPACITY {
         return private(StatusCode::SERVICE_UNAVAILABLE.into_response());
     }
@@ -169,14 +183,28 @@ pub(super) async fn begin<A: SyntheticAuthentication>(
     if host.pending.contains_key(&id) {
         return private(StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
-    let Ok(grant) = PendingGrant::begin(
+    let operation = host.trace.as_ref().map_or(0, PreviewTrace::operation);
+    let started = Instant::now();
+    let grant = PendingGrant::begin(
         &host.app,
         request,
         MockExternal { deny: false },
         host.checkpoints.clone(),
     )
-    .await
-    else {
+    .await;
+    if let Some(trace) = &host.trace {
+        trace.record(
+            operation,
+            PreviewStep::ExternalProviderStart,
+            if grant.is_ok() {
+                PreviewOutcome::Waiting
+            } else {
+                PreviewOutcome::Rejected
+            },
+            started.elapsed(),
+        );
+    }
+    let Ok(grant) = grant else {
         return private(StatusCode::BAD_REQUEST.into_response());
     };
     let mut response = waiting(&csrf, true);
@@ -185,6 +213,7 @@ pub(super) async fn begin<A: SyntheticAuthentication>(
         id,
         WebPending {
             grant,
+            operation,
             csrf,
             expires: now + TTL,
         },
@@ -208,7 +237,16 @@ pub(super) async fn resume<A: SyntheticAuthentication>(
         return private(StatusCode::FORBIDDEN.into_response());
     };
     if entry.expires <= Instant::now() {
+        let operation = entry.operation;
         host.pending.remove(&id);
+        if let Some(trace) = &host.trace {
+            trace.record(
+                operation,
+                PreviewStep::JourneyExpire,
+                PreviewOutcome::Expired,
+                Duration::ZERO,
+            );
+        }
         return terminal(StatusCode::FORBIDDEN.into_response());
     }
     if form.len() != 2
@@ -223,14 +261,39 @@ pub(super) async fn resume<A: SyntheticAuthentication>(
     // Remove only after validating the browser binding and one-use action.
     let mut entry = host.pending.remove(&id).unwrap();
     if form.get("action").map(String::as_str) == Some("cancel") {
-        let _ = entry.grant.cancel();
+        let started = Instant::now();
+        let result = entry.grant.cancel();
+        if let Some(trace) = &host.trace {
+            trace.record(
+                entry.operation,
+                PreviewStep::JourneyCancel,
+                if result.is_ok() {
+                    PreviewOutcome::Cancelled
+                } else {
+                    PreviewOutcome::Rejected
+                },
+                started.elapsed(),
+            );
+        }
         return terminal(
             Html("<p>Sign-in cancelled. <a href='/'>Start again</a></p>").into_response(),
         );
     }
     let ticket = entry.grant.ticket();
-    let Host { config, store, .. } = &mut *host;
-    match entry.grant.resume(&ticket, config, store.as_mut()).await {
+    let Host {
+        config,
+        store,
+        trace,
+        correlation,
+        ..
+    } = &mut *host;
+    match observe(
+        trace.clone(),
+        entry.operation,
+        entry.grant.resume(&ticket, config, store.as_mut()),
+    )
+    .await
+    {
         Ok(Progress::Waiting) => {
             let Some(csrf) = random_handle() else {
                 return terminal(StatusCode::INTERNAL_SERVER_ERROR.into_response());
@@ -241,6 +304,13 @@ pub(super) async fn resume<A: SyntheticAuthentication>(
             response
         }
         Ok(Progress::Engine(AuthorizeOutcome::Redirect(url))) => {
+            if entry.operation != 0 {
+                correlation.issued(
+                    &url,
+                    entry.operation,
+                    Duration::from_secs(config.authorization_code_ttl_secs.max(0) as u64),
+                );
+            }
             terminal(Redirect::to(&url).into_response())
         }
         _ => terminal(StatusCode::BAD_REQUEST.into_response()),

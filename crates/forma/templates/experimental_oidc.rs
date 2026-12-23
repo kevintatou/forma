@@ -4,7 +4,7 @@ use forma::{
     LoopbackRedirect, SyntheticAuthentication, SyntheticClaims, SyntheticContext,
     SyntheticGrantContext, SyntheticGrantEnrichment, SyntheticIdentity,
 };
-use forma_native_authkestra_bridge::run_local;
+use forma_native_authkestra_bridge::{run_local, run_local_with_mock_external};
 
 struct Login;
 impl SyntheticAuthentication for Login {
@@ -63,19 +63,23 @@ fn separates_claims_and_requires_profile() {
     );
 }
 
+fn application(address: std::net::SocketAddr) -> Result<LocalApplication<Login>, Box<dyn std::error::Error>> {
+    let mut app = LocalApplication::new(Login);
+    app.register(
+        LocalClient::new(
+            ClientId::new("native-demo")?,
+            LoopbackRedirect::new(address, "/callback")?,
+        )
+        .with_profile(),
+    )?;
+    Ok(app)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    run_local(
-        |address| {
-            let mut app = LocalApplication::new(Login);
-            app.register(
-                LocalClient::new(
-                    ClientId::new("native-demo")?,
-                    LoopbackRedirect::new(address, "/callback")?,
-                )
-                .with_profile(),
-            )?;
-            Ok(app)
-        },
-        Membership,
-    )
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => run_local(application, Membership),
+        [flag] if flag == "--mock-external" => run_local_with_mock_external(application, Membership),
+        _ => Err("expected no arguments or --mock-external".into()),
+    }
 }
