@@ -110,6 +110,7 @@ fn protected_protocol_names_are_rejected_for_both_targets() {
             "acr",
             "cnf",
             "client_id",
+            "authorization_details",
         ] {
             assert_eq!(
                 claims.insert(target, name, ClaimValue::Boolean(true)),
