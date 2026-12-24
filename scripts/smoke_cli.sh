@@ -8,6 +8,12 @@ start=$SECONDS
 cargo install --locked --offline --path crates/forma --root "$workspace/install"
 cli="$workspace/install/bin/forma"
 cd "$workspace"
+"$cli" doctor
+if PATH="" "$cli" doctor >"$workspace/missing.log" 2>&1; then
+  echo "doctor accepted missing prerequisites" >&2
+  exit 1
+fi
+grep -F "Install Rust using rustup" "$workspace/missing.log"
 "$cli" new first-login --sdk-path "$root/crates/forma"
 if "$cli" new first-login 2>/dev/null; then
   echo "existing project unexpectedly overwritten" >&2
