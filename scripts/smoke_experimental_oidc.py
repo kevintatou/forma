@@ -33,7 +33,8 @@ env.pop("CARGO_TARGET_DIR", None)
 def run(args, cwd):
     subprocess.run(args, cwd=cwd, env=env, check=True)
 
-start = time.monotonic()
+smoke_started = time.monotonic()
+start = smoke_started
 run(["cargo", "build", "--locked", "-p", "forma", "--bin", "forma"], root)
 cli = root / "target/debug/forma"
 cli_build = time.monotonic() - start
@@ -167,7 +168,16 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                     reason = re.search(r'data-reason="([^"]*)"', browser.stdout)
                     raise RuntimeError("Browser did not verify synthetic login: " +
                                        (reason.group(1) if reason else "no verification marker"))
-                warm = time.monotonic() - login_started
+                verified_at = time.monotonic()
+                warm = verified_at - login_started
+                if attempt == "gold":
+                    if not 0 < warm <= verified_at - smoke_started:
+                        raise RuntimeError("Invalid first verified login timing")
+                    target = "reused" if args.reuse_target else "fresh"
+                    print(f"CLI build start to first verified browser result: "
+                          f"{verified_at - smoke_started:.3f}s "
+                          f"({target} application target; includes preflight and audits; "
+                          "excludes checkout and tool installation)", flush=True)
                 trace = subprocess.check_output([str(cli), "inspect"], cwd=project, env=env, text=True)
                 def ids(step, outcome):
                     return set(re.findall(rf"operation (\d+): {step} — {outcome} \(", trace))
