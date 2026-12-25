@@ -39,11 +39,16 @@ fn write_new(path: &Path, contents: &str) -> Result<()> {
     Ok(())
 }
 
+fn cargo_launch_error(error: std::io::Error) -> String {
+    format!("could not start Cargo: {error}; check PATH and run `forma doctor`")
+}
+
 fn cargo(project: &Path, arguments: &[&str]) -> Result<()> {
     let status = Command::new("cargo")
         .current_dir(project)
         .args(arguments)
-        .status()?;
+        .status()
+        .map_err(cargo_launch_error)?;
     if !status.success() {
         return Err("Cargo command failed; see diagnostics above".into());
     }
@@ -455,6 +460,15 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::{pinned_channel, toolchain_matches, valid_name};
+
+    #[test]
+    fn missing_cargo_suggests_diagnostics() {
+        let error = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let message = super::cargo_launch_error(error);
+        assert!(message.contains("Cargo"));
+        assert!(message.contains("PATH"));
+        assert!(message.contains("forma doctor"));
+    }
 
     #[test]
     fn pinned_toolchain_match_is_exact_or_host_qualified() {
