@@ -15,7 +15,7 @@
 # Workspace inventory (each is a standalone Cargo workspace with its own
 # committed Cargo.lock, not a member of the root workspace -- confirmed by
 # each declaring its own empty `[workspace]` table):
-#   - / (root crates/forma workspace)
+#   - / (root workspace: crates/*, including the private Authkestra adapter)
 #   - experiments/dependencies/authkestra
 #   - experiments/dependencies/authkestra-native
 #   - experiments/dependencies/oauth-as
@@ -42,6 +42,11 @@ updates:
       - "forma-radar"
     commit-message:
       prefix: "deps"
+    ignore:
+      # crates/forma-authkestra pins a reviewed fork commit (ADR 0007); see the
+      # experiment entries below for why Dependabot must not move it.
+      - dependency-name: "authkestra-op"
+      - dependency-name: "authkestra-engine"
     groups:
       routine-patch-minor:
         applies-to: version-updates

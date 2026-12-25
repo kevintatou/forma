@@ -39,7 +39,7 @@ Status values: **tested** means an automated test exercises it today; **planned*
 | T11 | Expired code accepted | Short TTL enforced by the engine. | tested on oauth-as experiment; **planned** as a shared suite case |
 | T12 | Session or journey continuation replay | Continuation capability is consumed before the provider is called; not serializable. | tested (`journey_contract`) |
 | T13 | Development keys used in production | Dev keys generated per run, labeled, never committed. | **planned** (check in CI that no private key material is committed) |
-| T14 | Dependency compromise or known-vulnerable engine | Pinned versions, `cargo deny`, individually justified ignores (#56). | tested in CI; no advisory exceptions currently |
+| T14 | Dependency compromise or known-vulnerable engine | Pinned versions and fork commit (ADR 0007), engine boundary check, `cargo deny`, individually justified ignores (#56). | tested in CI; no advisory exceptions currently |
 
 ## Explicit non-goals and limits
 

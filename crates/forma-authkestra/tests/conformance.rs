@@ -2,7 +2,7 @@ use forma::{
     AuthorizationRequest, Capability, ClientId, CodeExchange, EngineError, GuardedEngine,
     PkceVerifier, ProtocolEngine, SyntheticIdentity,
 };
-use forma_adapter_authkestra::AuthkestraEngine;
+use forma_authkestra::AuthkestraEngine;
 use forma_conformance::{
     app::sign_in,
     suite::{self, CLIENT, OTHER_CLIENT, REDIRECT, challenge_for},
@@ -163,4 +163,37 @@ async fn adapter_enforces_exact_redirect_and_registered_client() {
         );
     }
     assert!(sign_in(&engine, true).await.is_ok());
+}
+
+#[tokio::test]
+async fn adapter_refuses_everything_outside_explicit_http_loopback() {
+    let key = dev_key();
+    for bad in [
+        "https://id.example.com",
+        "http://id.example.com:8081",
+        "http://localhost:8081",
+        "http://0.0.0.0:8081",
+        "http://192.168.1.10:8081",
+        "https://127.0.0.1:8081",
+        "http://127.0.0.1",
+        "http://127.0.0.1:0",
+        "http://127.0.0.1.example.com:8081",
+        "http://user@127.0.0.1:8081",
+        "http://127.0.0.1:8081/?next=x",
+        "http://127.0.0.1:8081/#x",
+        "not a url",
+        "",
+    ] {
+        for (issuer, redirect) in [(bad, REDIRECT), (ISSUER, bad)] {
+            let result = AuthkestraEngine::new(issuer, &key, &[(CLIENT, redirect)]).await;
+            assert_eq!(result.err(), Some(EngineError::InvalidRequest), "{bad:?}");
+        }
+    }
+    let v6 = AuthkestraEngine::new(
+        "http://[::1]:8081",
+        &key,
+        &[(CLIENT, "http://[::1]:8080/callback")],
+    )
+    .await;
+    assert!(v6.is_ok());
 }
