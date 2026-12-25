@@ -3,13 +3,16 @@ import unittest
 from check_engine_boundary import violations
 
 
-def fixture(*dependencies):
+FORK = "git+https://github.com/kevintatou/authkestra"
+
+
+def fixture(*dependencies, package="forma"):
     return {
         "workspace_members": ["forma-id"],
         "packages": [
             {
                 "id": "forma-id",
-                "name": "forma",
+                "name": package,
                 "dependencies": list(dependencies),
             },
             {
@@ -43,6 +46,43 @@ class EngineBoundaryTests(unittest.TestCase):
 
     def test_unrelated_prefix_is_not_a_match(self):
         self.assertEqual(violations(fixture({"name": "authkestraish"})), [])
+
+    def test_approved_adapter_needs_the_fork_at_a_full_commit_or_a_release(self):
+        def check(source, package="forma-authkestra"):
+            return violations(fixture({"name": "authkestra-op", "source": source}, package=package))
+
+        self.assertEqual(check(f"{FORK}?rev={'a' * 40}"), [])
+        self.assertEqual(check("registry+https://github.com/rust-lang/crates.io-index"), [])
+        for source in (
+            None,
+            FORK,
+            f"{FORK}?branch=main",
+            f"{FORK}?rev=1032885",
+            f"git+https://github.com/other/authkestra?rev={'a' * 40}",
+        ):
+            self.assertEqual(
+                check(source),
+                ["forma-authkestra uses an unapproved source for authkestra-op"],
+            )
+        self.assertEqual(
+            check(f"{FORK}?rev={'a' * 40}", package="forma"),
+            ["forma directly depends on authkestra-op"],
+        )
+
+    def test_approved_adapter_cannot_use_another_engine(self):
+        self.assertEqual(
+            violations(fixture({"name": "oauth-as"}, package="forma-authkestra")),
+            ["forma-authkestra directly depends on oauth-as"],
+        )
+
+    def test_adapter_is_only_a_dev_dependency(self):
+        self.assertEqual(
+            violations(fixture({"name": "forma-authkestra", "kind": None})),
+            ["forma depends on private adapter forma-authkestra"],
+        )
+        self.assertEqual(
+            violations(fixture({"name": "forma-authkestra", "kind": "dev"})), []
+        )
 
 
 if __name__ == "__main__":

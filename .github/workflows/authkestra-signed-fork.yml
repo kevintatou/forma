@@ -34,32 +34,30 @@ jobs:
             --jq '{sha, verification: (.commit.verification | {verified, reason})}' \
             > evidence/signed-revision.json
           jq -e --arg rev "$REVISION" '.sha == $rev and .verification.verified == true and .verification.reason == "valid"' evidence/signed-revision.json
-      - name: Resolve candidate in disposable adapter fixture
+      - name: Resolve candidate in the disposable CI checkout
         shell: bash
         run: |
           set -euo pipefail
-          cp -a experiments/dependencies/authkestra-adapter experiments/dependencies/authkestra-signed-probe
-          cd experiments/dependencies/authkestra-signed-probe
           python3 - <<'PY'
           from pathlib import Path
           import os
           import re
-          path = Path("Cargo.toml")
+          path = Path("crates/forma-authkestra/Cargo.toml")
           text = path.read_text()
           revision = os.environ["REVISION"]
           assert re.fullmatch(r"[0-9a-f]{40}", revision)
           for crate in ("authkestra-op", "authkestra-engine"):
-              pattern = rf'(?m)^({crate} = \{{ version = ")=0\.16\.1(", git = "https://github\.com/kevintatou/authkestra", rev = ")[0-9a-f]{{40}}(".*\}})$'
-              text, count = re.subn(pattern, lambda m: m[1] + '=0.16.3' + m[2] + revision + m[3], text)
+              pattern = rf'(?m)^({crate} = \{{ version = ")=0\.17\.0(", git = "https://github\.com/kevintatou/authkestra", rev = ")[0-9a-f]{{40}}(".*\}})$'
+              text, count = re.subn(pattern, lambda m: m[1] + '=0.17.0' + m[2] + revision + m[3], text)
               assert count == 1, f"unexpected manifest shape: {crate}"
           path.write_text(text)
           PY
           rm Cargo.lock
-          cp Cargo.toml ../../../evidence/Cargo.toml
+          cp crates/forma-authkestra/Cargo.toml evidence/Cargo.toml
           cargo generate-lockfile
-          cp Cargo.lock ../../../evidence/Cargo.lock
-          cargo tree --locked -e normal > ../../../evidence/runtime-tree.txt
-          cargo tree --locked -e all > ../../../evidence/full-tree.txt
+          cp Cargo.lock evidence/Cargo.lock
+          cargo tree --locked -p forma-authkestra -e normal > evidence/runtime-tree.txt
+          cargo tree --locked -p forma-authkestra -e all > evidence/full-tree.txt
       - name: Require no active Chrono dependency
         shell: bash
         run: |
@@ -71,16 +69,14 @@ jobs:
       - name: Compile and run shared conformance and independent JWT tests
         if: "!cancelled()"
         shell: bash
-        working-directory: experiments/dependencies/authkestra-signed-probe
         run: |
           set -euo pipefail
           test -f Cargo.lock
-          cargo clippy --all-targets --locked -- -D warnings 2>&1 | tee ../../../evidence/clippy.log
-          cargo test --locked 2>&1 | tee ../../../evidence/conformance.log
+          cargo clippy -p forma-authkestra --all-targets --locked -- -D warnings 2>&1 | tee evidence/clippy.log
+          cargo test --locked -p forma-authkestra 2>&1 | tee evidence/conformance.log
       - name: Audit with no advisory exceptions and only the reviewed fork source
         if: "!cancelled()"
         shell: bash
-        working-directory: experiments/dependencies/authkestra-signed-probe
         run: |
           set -euo pipefail
           test -f Cargo.lock
@@ -88,7 +84,7 @@ jobs:
           from pathlib import Path
           import re
           import tomllib
-          policy = Path("../../../deny.toml").read_text()
+          policy = Path("deny.toml").read_text()
           policy, count = re.subn(r"(?ms)^ignore = \[.*?^\]$", "ignore = []", policy)
           assert count == 1
           parsed = tomllib.loads(policy)
@@ -97,9 +93,9 @@ jobs:
           assert parsed["sources"]["unknown-git"] == "deny"
           Path("deny.toml").write_text(policy)
           PY
-          cp deny.toml ../../../evidence/deny.toml
+          cp deny.toml evidence/deny.toml
           cargo install cargo-deny --version 0.20.2 --locked
-          cargo deny --locked check 2>&1 | tee ../../../evidence/dependency-audit.log
+          cargo deny --locked check 2>&1 | tee evidence/dependency-audit.log
       - name: Retain evaluation evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

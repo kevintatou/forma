@@ -1,7 +1,8 @@
 //! Authkestra OP behind Forma's [`forma::ProtocolEngine`] contract.
 //!
-//! Experiment only: not an approved production adapter, and it depends on a
-//! fork pinned by commit (see `docs/engineering/engine-pin-policy.md`). All
+//! Local developer preview only, never production: it depends on a fork pinned
+//! by commit (ADR 0007, `docs/engineering/engine-pin-policy.md`) and refuses any
+//! issuer or redirect outside explicit HTTP loopback. State is in memory. All
 //! Authkestra types stay in this crate. It advertises authorization code,
 //! PKCE S256 and ID token; the ID token is requested through the `openid`
 //! scope.
@@ -22,7 +23,30 @@ use forma::{
 };
 use std::{collections::HashMap, time::Duration};
 use tokio::sync::Mutex;
-use url::Url;
+use url::{Host, Url};
+
+/// Registrations live as long as the process; the engine's store needs a TTL.
+const REGISTRATION_TTL: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+/// Only `http` on an explicit loopback IP and port, without credentials, query
+/// or fragment. Hostnames, including `localhost`, are refused.
+fn is_local(value: &str) -> bool {
+    let Ok(url) = Url::parse(value) else {
+        return false;
+    };
+    let loopback = match url.host() {
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        _ => false,
+    };
+    loopback
+        && url.scheme() == "http"
+        && url.port().is_some_and(|port| port != 0)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
 
 /// An in-memory Authkestra OP with explicitly registered public clients.
 pub struct AuthkestraEngine {
@@ -35,11 +59,20 @@ pub struct AuthkestraEngine {
 impl AuthkestraEngine {
     /// Register `(client id, exact redirect)` pairs as public code+PKCE
     /// clients. `private_key_pem` is a development RSA key; never a real one.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::InvalidRequest`] for a duplicate client, or an issuer or
+    /// redirect that is not explicit HTTP loopback. [`EngineError::Failed`] if
+    /// the engine rejects the key.
     pub async fn new(
         issuer: &str,
         private_key_pem: &[u8],
         clients: &[(&str, &str)],
     ) -> Result<Self, EngineError> {
+        if !is_local(issuer) || clients.iter().any(|(_, redirect)| !is_local(redirect)) {
+            return Err(EngineError::InvalidRequest);
+        }
         let registrations = MemoryStore::<ClientRegistration>::new();
         let mut registered_redirects = HashMap::new();
         for (id, redirect) in clients {
@@ -62,7 +95,7 @@ impl AuthkestraEngine {
                 jwks: None,
             };
             registrations
-                .set(id, registration, Duration::from_secs(3600))
+                .set(id, registration, REGISTRATION_TTL)
                 .await
                 .map_err(|_| EngineError::Failed)?;
         }

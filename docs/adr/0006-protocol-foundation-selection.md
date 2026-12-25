@@ -34,7 +34,8 @@ Boundary proof (PR #66, #70, #73): the same Forma application runs unchanged aga
 - [x] Pinning and patch-isolation rules with removal criteria ([engine pin policy](../engineering/engine-pin-policy.md)).
 - [x] Isolated Authkestra adapter experiment passing the same suite plus independent token verification (#73, #74; not the product path).
 - [x] Owner approval of this engine selection ADR (2026-12-22).
-- [ ] Product adapter implementation and narrowly scoped entry in `APPROVED_ADAPTERS` following applicable dependency/security gates (#13, #30).
+- [x] Private adapter crate `forma-authkestra` with a narrowly scoped `APPROVED_ADAPTERS` entry, local preview only ([ADR 0007](0007-temporary-authkestra-fork.md)).
+- [ ] Generated app served through that adapter instead of the experimental bridge; production dependency and security gates (#13, #30).
 
 ## Switching cost (estimate)
 

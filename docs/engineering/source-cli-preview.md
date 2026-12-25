@@ -8,7 +8,7 @@ a reviewed release exists; do not copy this path into production manifests.
 With the repository's pinned toolchain already installed, from the checkout:
 
 ```sh
-cargo install --locked --offline --path crates/forma --root "$HOME/.local"
+cargo install --locked --path crates/forma --root "$HOME/.local"
 export PATH="$HOME/.local/bin:$PATH"
 forma new my-identity-app
 cd my-identity-app
@@ -17,6 +17,7 @@ forma test
 forma inspect
 ```
 
+The first install downloads the workspace's locked dependencies.
 If the source checkout moves, use `forma new NAME --sdk-path /path/to/forma/crates/forma`
 and regenerate a new project (or update the existing Cargo manifest yourself).
 Choose a trusted checkout. Generated projects own their Rust source and lockfile.

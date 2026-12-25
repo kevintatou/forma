@@ -36,6 +36,7 @@ jobs:
           - "experiments/dependencies/authkestra"
           - "experiments/dependencies/authkestra-native"
           - "experiments/dependencies/oauth-as"
+          - "experiments/dependencies/oauth-as-adapter"
           - "experiments/observability/native-journey"
           - "experiments/storage/sqlite-checkpoints"
     runs-on: ubuntu-26.04
