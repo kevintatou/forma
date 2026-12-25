@@ -56,7 +56,8 @@ pub async fn run<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
     redirect_mismatch(engine).await?;
     wrong_client(engine).await?;
     id_token(engine).await?;
-    nonce(engine).await
+    nonce(engine).await?;
+    profile_scope(engine).await
 }
 
 async fn happy_path<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
@@ -211,4 +212,39 @@ async fn nonce<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
         EngineError::InvalidGrant,
         "nonce-bound code replay",
     )
+}
+
+async fn profile_scope<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
+    let request = request(false).with_profile_scope();
+    if !engine.supports(Capability::IdToken) {
+        return expect_err(
+            engine.authorize(request).await,
+            EngineError::Unsupported(Capability::IdToken),
+            "profile without ID token support must fail closed",
+        );
+    }
+    if !engine.supports(Capability::OidcProfile) {
+        return expect_err(
+            engine.authorize(request).await,
+            EngineError::Unsupported(Capability::OidcProfile),
+            "unsupported OIDC profile scope must fail closed",
+        );
+    }
+    let code = engine
+        .authorize(request)
+        .await
+        .map_err(|e| format!("profile authorize: {e}"))?;
+    let tokens = engine
+        .exchange(CodeExchange::new(
+            client(),
+            REDIRECT,
+            code,
+            verifier(VERIFIER),
+        ))
+        .await
+        .map_err(|e| format!("profile exchange: {e}"))?;
+    if tokens.id_token().is_none() {
+        return Err("profile scope requested but no ID token issued".into());
+    }
+    Ok(())
 }

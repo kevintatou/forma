@@ -4,8 +4,8 @@
 //! by commit (ADR 0007, `docs/engineering/engine-pin-policy.md`) and refuses any
 //! issuer or redirect outside explicit HTTP loopback. State is in memory. All
 //! Authkestra types stay in this crate. It advertises authorization code,
-//! PKCE S256 and ID token; the ID token is requested through the `openid`
-//! scope.
+//! PKCE S256, ID token and explicit OIDC profile scope. Optional construction
+//! with a required synthetic enricher applies the preview policy before signing.
 
 use authkestra_engine::{
     auth::state::Identity,
@@ -15,15 +15,17 @@ use authkestra_engine::{
 use authkestra_op::{
     ClientRegistration, GrantType, OpConfig, OpStore,
     handlers::{AuthorizeOutcome, AuthorizeRequest, TokenRequest, handle_authorize, handle_token},
-    store::CompositeOpStore,
+    store::{CompositeOpStore, PreSignHook},
 };
 use forma::{
     AuthorizationCode, AuthorizationRequest, Capability, CodeExchange, EngineError, IssuedTokens,
-    ProtocolEngine,
+    LocalClient, LocalScope, ProtocolEngine, SyntheticGrantEnrichment,
 };
 use std::{collections::HashMap, time::Duration};
 use tokio::sync::Mutex;
 use url::{Host, Url};
+
+mod enrichment;
 
 /// Registrations live as long as the process; the engine's store needs a TTL.
 const REGISTRATION_TTL: Duration = Duration::from_secs(365 * 24 * 60 * 60);
@@ -54,6 +56,7 @@ pub struct AuthkestraEngine {
     registered_redirects: HashMap<String, String>,
     store: Mutex<Box<dyn OpStore>>,
     tokens: TokenManager,
+    enrichment_required: bool,
 }
 
 impl AuthkestraEngine {
@@ -70,12 +73,45 @@ impl AuthkestraEngine {
         private_key_pem: &[u8],
         clients: &[(&str, &str)],
     ) -> Result<Self, EngineError> {
-        if !is_local(issuer) || clients.iter().any(|(_, redirect)| !is_local(redirect)) {
+        const DEFAULT_SCOPES: &[LocalScope] = &[LocalScope::OpenId, LocalScope::Profile];
+        let clients: Vec<_> = clients
+            .iter()
+            .map(|&(id, redirect)| (id, redirect, DEFAULT_SCOPES))
+            .collect();
+        Self::new_inner(issuer, private_key_pem, &clients, None).await
+    }
+
+    /// Preview-only OIDC engine for one explicitly registered synthetic client,
+    /// with a required pre-sign claim provider. Only the access membership and
+    /// ID display_tier claims are allowed, and only with a granted profile scope.
+    /// No OAuth-only grants, optional providers, refresh or production keys.
+    pub async fn new_with_enrichment<E: SyntheticGrantEnrichment + 'static>(
+        issuer: &str,
+        private_key_pem: &[u8],
+        client: &LocalClient,
+        provider: E,
+    ) -> Result<Self, EngineError> {
+        let clients = [(
+            client.id().as_str(),
+            client.redirect().as_str(),
+            client.scopes(),
+        )];
+        let hook = enrichment::grant_hook(client.clone(), provider);
+        Self::new_inner(issuer, private_key_pem, &clients, Some(hook)).await
+    }
+
+    async fn new_inner(
+        issuer: &str,
+        private_key_pem: &[u8],
+        clients: &[(&str, &str, &[LocalScope])],
+        hook: Option<PreSignHook>,
+    ) -> Result<Self, EngineError> {
+        if !is_local(issuer) || clients.iter().any(|(_, redirect, _)| !is_local(redirect)) {
             return Err(EngineError::InvalidRequest);
         }
         let registrations = MemoryStore::<ClientRegistration>::new();
         let mut registered_redirects = HashMap::new();
-        for (id, redirect) in clients {
+        for (id, redirect, scopes) in clients {
             if registered_redirects
                 .insert((*id).into(), (*redirect).into())
                 .is_some()
@@ -88,7 +124,7 @@ impl AuthkestraEngine {
                 client_secret_hash: None,
                 redirect_uris: vec![(*redirect).into()],
                 grant_types: vec![GrantType::AuthorizationCode],
-                scopes: vec!["openid".into(), "profile".into()],
+                scopes: scopes.iter().map(|scope| scope.as_str().into()).collect(),
                 require_pkce: true,
                 allowed_audiences: vec![],
                 token_endpoint_auth_method: None,
@@ -99,12 +135,16 @@ impl AuthkestraEngine {
                 .await
                 .map_err(|_| EngineError::Failed)?;
         }
-        let store = CompositeOpStore::new(
+        let mut store = CompositeOpStore::new(
             registrations,
             MemoryStore::<authkestra_op::code::AuthorizationCode>::new(),
             MemoryStore::<authkestra_op::refresh::RefreshToken>::new(),
             MemoryStore::<authkestra_op::device::DeviceCodeSession>::new(),
         );
+        let enrichment_required = hook.is_some();
+        if let Some(hook) = hook {
+            store = store.with_pre_sign_hook(hook);
+        }
         let config = OpConfig {
             issuer: issuer.into(),
             scopes_supported: vec!["openid".into(), "profile".into()],
@@ -127,6 +167,7 @@ impl AuthkestraEngine {
             registered_redirects,
             store: Mutex::new(Box::new(store)),
             tokens,
+            enrichment_required,
         })
     }
 
@@ -143,6 +184,7 @@ impl ProtocolEngine for AuthkestraEngine {
             Capability::AuthorizationCode,
             Capability::PkceS256,
             Capability::IdToken,
+            Capability::OidcProfile,
         ]
     }
 
@@ -159,7 +201,12 @@ impl ProtocolEngine for AuthkestraEngine {
         {
             return Err(EngineError::InvalidRequest);
         }
-        let scope = if request.wants_id_token() {
+        if self.enrichment_required && !request.wants_id_token() {
+            return Err(EngineError::InvalidRequest);
+        }
+        let scope = if request.wants_profile_scope() {
+            "openid profile"
+        } else if request.wants_id_token() {
             "openid"
         } else {
             "profile"
