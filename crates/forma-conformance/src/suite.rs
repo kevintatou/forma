@@ -197,7 +197,7 @@ async fn nonce<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
         .exchange(CodeExchange::new(
             client(),
             REDIRECT,
-            code,
+            code.clone(),
             verifier(VERIFIER),
         ))
         .await
@@ -205,5 +205,10 @@ async fn nonce<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
     if tokens.id_token().is_none() {
         return Err("nonce requested but no ID token issued".into());
     }
-    Ok(())
+    let again = CodeExchange::new(client(), REDIRECT, code, verifier(VERIFIER));
+    expect_err(
+        engine.exchange(again).await,
+        EngineError::InvalidGrant,
+        "nonce-bound code replay",
+    )
 }
