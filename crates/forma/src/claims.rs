@@ -33,6 +33,7 @@ const PROTECTED_NAMES: &[&str] = &[
     "may_act",
     "scope",
     "client_id",
+    "authorization_details",
     "token_type",
     "typ",
 ];
