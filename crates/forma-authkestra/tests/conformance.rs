@@ -197,3 +197,260 @@ async fn adapter_refuses_everything_outside_explicit_http_loopback() {
     .await;
     assert!(v6.is_ok());
 }
+
+mod enrichment {
+    use super::*;
+    use forma::{
+        ClaimTarget, ClaimValue, LocalClient, LocalError, LocalScope, LoopbackRedirect, Nonce,
+        SyntheticClaims, SyntheticGrantContext, SyntheticGrantEnrichment,
+    };
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+
+    fn local(profile: bool) -> LocalClient {
+        let client = LocalClient::new(
+            ClientId::new(CLIENT).unwrap(),
+            LoopbackRedirect::new("127.0.0.1:8080".parse().unwrap(), "/callback").unwrap(),
+        );
+        if profile {
+            client.with_profile()
+        } else {
+            client
+        }
+    }
+
+    fn request(client: &str, profile: bool) -> AuthorizationRequest {
+        let request = AuthorizationRequest::new(
+            ClientId::new(client).unwrap(),
+            REDIRECT,
+            SyntheticIdentity::new("synthetic-demo").unwrap(),
+            challenge_for(VERIFIER),
+        )
+        .with_nonce(Nonce::new("enriched-nonce").unwrap());
+        if profile {
+            request.with_profile_scope()
+        } else {
+            request
+        }
+    }
+
+    fn exchange(code: forma::AuthorizationCode, client: &str, verifier: &str) -> CodeExchange {
+        CodeExchange::new(
+            ClientId::new(client).unwrap(),
+            REDIRECT,
+            code,
+            PkceVerifier::new(verifier).unwrap(),
+        )
+    }
+
+    fn verify(engine: &AuthkestraEngine, token: &str) -> Value {
+        let (n, e) = engine.public_jwk().unwrap();
+        let key = DecodingKey::from_rsa_components(&n, &e).unwrap();
+        let mut validation = Validation::new(Algorithm::RS256);
+        validation.set_issuer(&[ISSUER]);
+        validation.set_audience(&[CLIENT]);
+        validation.set_required_spec_claims(&["iss", "sub", "aud", "exp"]);
+        validation.leeway = 0;
+        decode::<Value>(token, &key, &validation).unwrap().claims
+    }
+
+    struct Membership(Arc<AtomicUsize>);
+
+    impl SyntheticGrantEnrichment for Membership {
+        async fn enrich_grant(
+            &self,
+            context: SyntheticGrantContext<'_>,
+        ) -> Result<SyntheticClaims, LocalError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(context.client().id().as_str(), CLIENT);
+            assert_eq!(context.identity().subject(), "synthetic-demo");
+            let mut claims = SyntheticClaims::new();
+            if context.scopes().contains(&LocalScope::Profile) {
+                claims.insert(
+                    ClaimTarget::AccessToken,
+                    "membership",
+                    ClaimValue::Text("gold".into()),
+                )?;
+                claims.insert(
+                    ClaimTarget::IdToken,
+                    "display_tier",
+                    ClaimValue::Text("gold".into()),
+                )?;
+            }
+            Ok(claims)
+        }
+    }
+
+    #[tokio::test]
+    async fn signed_claims_are_distinct_and_bound_to_the_actual_grant() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let engine = AuthkestraEngine::new_with_enrichment(
+            ISSUER,
+            &dev_key(),
+            &local(true),
+            Membership(Arc::clone(&calls)),
+        )
+        .await
+        .unwrap();
+
+        // Incorrect client or verifier must never run the provider.
+        assert_eq!(
+            engine
+                .authorize(request(OTHER_CLIENT, true))
+                .await
+                .unwrap_err(),
+            EngineError::InvalidRequest
+        );
+        for (client, verifier) in [
+            (OTHER_CLIENT, VERIFIER),
+            (CLIENT, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+        ] {
+            let code = engine.authorize(request(CLIENT, true)).await.unwrap();
+            assert_eq!(
+                engine
+                    .exchange(exchange(code, client, verifier))
+                    .await
+                    .unwrap_err(),
+                EngineError::InvalidGrant
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        for profile in [false, true] {
+            let code = engine.authorize(request(CLIENT, profile)).await.unwrap();
+            let grant = exchange(code, CLIENT, VERIFIER);
+            let tokens = engine.exchange(grant.clone()).await.unwrap();
+            let access = verify(&engine, tokens.access_token());
+            let id = verify(&engine, tokens.id_token().unwrap());
+            assert_eq!(id["nonce"], "enriched-nonce");
+            assert_eq!(id["sub"], "synthetic-demo");
+            assert!(id.get("membership").is_none());
+            assert!(access.get("display_tier").is_none());
+            if profile {
+                assert_eq!(access["membership"], "gold");
+                assert_eq!(id["display_tier"], "gold");
+            } else {
+                assert!(access.get("membership").is_none());
+                assert!(id.get("display_tier").is_none());
+            }
+            assert_eq!(
+                engine.exchange(grant).await.unwrap_err(),
+                EngineError::InvalidGrant
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn registration_without_profile_refuses_profile_and_unenriched_oauth() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let engine = AuthkestraEngine::new_with_enrichment(
+            ISSUER,
+            &dev_key(),
+            &local(false),
+            Membership(Arc::clone(&calls)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            engine.authorize(request(CLIENT, true)).await.unwrap_err(),
+            EngineError::InvalidRequest
+        );
+        let oauth = AuthorizationRequest::new(
+            ClientId::new(CLIENT).unwrap(),
+            REDIRECT,
+            SyntheticIdentity::new("synthetic-demo").unwrap(),
+            challenge_for(VERIFIER),
+        );
+        assert_eq!(
+            engine.authorize(oauth).await.unwrap_err(),
+            EngineError::InvalidRequest
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let code = engine.authorize(request(CLIENT, false)).await.unwrap();
+        let tokens = engine
+            .exchange(exchange(code, CLIENT, VERIFIER))
+            .await
+            .unwrap();
+        assert!(
+            verify(&engine, tokens.access_token())
+                .get("membership")
+                .is_none()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    enum BadProvider {
+        Failure,
+        Protected,
+        WrongTarget,
+        MissingScope,
+        Oversize,
+        Timeout,
+    }
+
+    impl SyntheticGrantEnrichment for BadProvider {
+        async fn enrich_grant(
+            &self,
+            _: SyntheticGrantContext<'_>,
+        ) -> Result<SyntheticClaims, LocalError> {
+            let mut claims = SyntheticClaims::new();
+            match self {
+                Self::Failure => return Err(LocalError::EnrichmentDenied),
+                Self::Protected => {
+                    claims.insert(ClaimTarget::IdToken, "iss", ClaimValue::Text("bad".into()))?;
+                }
+                Self::WrongTarget => claims.insert(
+                    ClaimTarget::IdToken,
+                    "membership",
+                    ClaimValue::Text("gold".into()),
+                )?,
+                Self::MissingScope => claims.insert(
+                    ClaimTarget::AccessToken,
+                    "membership",
+                    ClaimValue::Text("gold".into()),
+                )?,
+                Self::Oversize => claims.insert(
+                    ClaimTarget::AccessToken,
+                    "membership",
+                    ClaimValue::Text("x".repeat(65)),
+                )?,
+                Self::Timeout => tokio::time::sleep(Duration::from_secs(2)).await,
+            }
+            Ok(claims)
+        }
+    }
+
+    #[tokio::test]
+    async fn required_enrichment_failure_refuses_tokens_and_retry() {
+        let key = dev_key();
+        for (provider, profile) in [
+            (BadProvider::Failure, true),
+            (BadProvider::Protected, true),
+            (BadProvider::WrongTarget, true),
+            (BadProvider::MissingScope, false),
+            (BadProvider::Oversize, true),
+            (BadProvider::Timeout, true),
+        ] {
+            let engine =
+                AuthkestraEngine::new_with_enrichment(ISSUER, &key, &local(true), provider)
+                    .await
+                    .unwrap();
+            let code = engine.authorize(request(CLIENT, profile)).await.unwrap();
+            let grant = exchange(code, CLIENT, VERIFIER);
+            assert_eq!(
+                engine.exchange(grant.clone()).await.unwrap_err(),
+                EngineError::InvalidGrant
+            );
+            assert_eq!(
+                engine.exchange(grant).await.unwrap_err(),
+                EngineError::InvalidGrant
+            );
+        }
+    }
+}

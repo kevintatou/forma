@@ -16,7 +16,7 @@ forma = { version = "0.1.0", path = "../forma" }
 authkestra-op = { version = "=0.17.0", git = "https://github.com/kevintatou/authkestra", rev = "1032885307629a9f78ee297716dedfd50ce3720a" }
 authkestra-engine = { version = "=0.17.0", git = "https://github.com/kevintatou/authkestra", rev = "1032885307629a9f78ee297716dedfd50ce3720a", features = ["memory"] }
 serde_json = "=1.0.157"
-tokio = { version = "=1.54.2", features = ["sync"] }
+tokio = { version = "=1.54.2", features = ["sync", "time"] }
 url = "=2.5.9"
 
 [dev-dependencies]

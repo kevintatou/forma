@@ -21,6 +21,8 @@ pub enum Capability {
     PkceS256,
     /// A signed OpenID Connect ID token alongside the access token.
     IdToken,
+    /// Explicit OIDC `profile` scope in addition to `openid`.
+    OidcProfile,
 }
 
 impl fmt::Display for Capability {
@@ -29,6 +31,7 @@ impl fmt::Display for Capability {
             Self::AuthorizationCode => "authorization code",
             Self::PkceS256 => "PKCE S256",
             Self::IdToken => "ID token",
+            Self::OidcProfile => "OIDC profile scope",
         })
     }
 }
@@ -178,6 +181,7 @@ pub struct AuthorizationRequest {
     subject: SyntheticIdentity,
     challenge: PkceChallenge,
     id_token: bool,
+    profile_scope: bool,
     nonce: Option<Nonce>,
 }
 
@@ -194,6 +198,7 @@ impl AuthorizationRequest {
             subject,
             challenge,
             id_token: false,
+            profile_scope: false,
             nonce: None,
         }
     }
@@ -212,6 +217,19 @@ impl AuthorizationRequest {
         self.id_token = true;
         self.nonce = Some(nonce);
         self
+    }
+
+    /// Request the OIDC profile scope as well as openid. The adapter must
+    /// validate the exact requested scopes against the registered client.
+    #[must_use]
+    pub fn with_profile_scope(mut self) -> Self {
+        self.id_token = true;
+        self.profile_scope = true;
+        self
+    }
+
+    pub fn wants_profile_scope(&self) -> bool {
+        self.profile_scope
     }
 
     pub fn nonce(&self) -> Option<&Nonce> {
@@ -371,6 +389,9 @@ impl<E: ProtocolEngine> GuardedEngine<E> {
         self.require(Capability::PkceS256)?;
         if request.wants_id_token() {
             self.require(Capability::IdToken)?;
+        }
+        if request.wants_profile_scope() {
+            self.require(Capability::OidcProfile)?;
         }
         self.engine.authorize(request).await
     }

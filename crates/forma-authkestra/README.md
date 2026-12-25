@@ -14,8 +14,14 @@ application, nonce binding, exact redirect matching, loopback refusal, and ID
 token verification with a separate JWT library (wrong issuer, audience and key
 all fail).
 
-Not provided here: HTTP endpoints, discovery, JWKS, claims enrichment or
-expiry tests. The generated app still gets those from the isolated
+The required pre-sign enrichment constructor binds a typed local client and
+applies the same narrow policy as the experimental bridge: access membership
+and ID display_tier, only with granted profile scope, no protected names,
+and a 500 ms deadline. Failed enrichment refuses issuance and consumes the
+grant. It does not enable optional providers or a general claim policy.
+
+Not provided here: HTTP endpoints, discovery, JWKS or expiry tests. The
+generated app still gets those from the isolated
 `experiments/dependencies/authkestra-native` bridge.
 
 Tests need `openssl` for a throwaway key: `cargo test --locked -p forma-authkestra`.
