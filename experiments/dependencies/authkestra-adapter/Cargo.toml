@@ -12,8 +12,8 @@ description = "Experiment: Authkestra OP behind Forma's ProtocolEngine contract 
 forma = { version = "0.1.0", path = "../../../crates/forma" }
 # Same fork commit as experiments/dependencies/authkestra-native; experiments only.
 # Removal rule: docs/engineering/engine-pin-policy.md.
-authkestra-op = { version = "=0.16.1", git = "https://github.com/kevintatou/authkestra", rev = "7c4f1ba1606d5151101e86f3e72aa5255ccc6d03" }
-authkestra-engine = { version = "=0.16.1", git = "https://github.com/kevintatou/authkestra", rev = "7c4f1ba1606d5151101e86f3e72aa5255ccc6d03", features = ["memory"] }
+authkestra-op = { version = "=0.16.3", git = "https://github.com/kevintatou/authkestra", rev = "65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8" }
+authkestra-engine = { version = "=0.16.3", git = "https://github.com/kevintatou/authkestra", rev = "65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8", features = ["memory"] }
 serde_json = "=1.0.157"
 tokio = { version = "=1.54.2", features = ["sync", "time"] }
 url = "=2.5.9"

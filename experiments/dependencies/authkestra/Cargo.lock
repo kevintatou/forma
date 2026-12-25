@@ -77,8 +77,8 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "authkestra-crypto-util"
-version = "0.16.1"
-source = "git+https://github.com/kevintatou/authkestra?rev=7c4f1ba1606d5151101e86f3e72aa5255ccc6d03#7c4f1ba1606d5151101e86f3e72aa5255ccc6d03"
+version = "0.16.3"
+source = "git+https://github.com/kevintatou/authkestra?rev=65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8#65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -90,8 +90,8 @@ dependencies = [
 
 [[package]]
 name = "authkestra-engine"
-version = "0.16.1"
-source = "git+https://github.com/kevintatou/authkestra?rev=7c4f1ba1606d5151101e86f3e72aa5255ccc6d03#7c4f1ba1606d5151101e86f3e72aa5255ccc6d03"
+version = "0.16.3"
+source = "git+https://github.com/kevintatou/authkestra?rev=65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8#65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -118,8 +118,8 @@ dependencies = [
 
 [[package]]
 name = "authkestra-op"
-version = "0.16.1"
-source = "git+https://github.com/kevintatou/authkestra?rev=7c4f1ba1606d5151101e86f3e72aa5255ccc6d03#7c4f1ba1606d5151101e86f3e72aa5255ccc6d03"
+version = "0.16.3"
+source = "git+https://github.com/kevintatou/authkestra?rev=65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8#65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8"
 dependencies = [
  "async-trait",
  "authkestra-crypto-util",
@@ -141,8 +141,8 @@ dependencies = [
 
 [[package]]
 name = "authkestra-resource"
-version = "0.16.1"
-source = "git+https://github.com/kevintatou/authkestra?rev=7c4f1ba1606d5151101e86f3e72aa5255ccc6d03#7c4f1ba1606d5151101e86f3e72aa5255ccc6d03"
+version = "0.16.3"
+source = "git+https://github.com/kevintatou/authkestra?rev=65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8#65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8"
 dependencies = [
  "async-trait",
  "authkestra-engine",

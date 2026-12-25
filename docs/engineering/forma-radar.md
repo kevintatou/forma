@@ -189,3 +189,7 @@ ignore entry citing the issue. That issue and its corresponding `deny.toml`
 entries are the template for any future advisory `dependency-radar` catches:
 same verification method (`cargo tree -i`), same one-ignore-entry-per-finding
 pattern, same requirement that every ignore cites a tracking issue.
+
+The #56 exceptions were removed once every experiment moved to the reviewed
+Authkestra 0.16.3 fork commit; `deny.toml` currently has no advisory ignores.
+The git history of `deny.toml` keeps the original entries as examples.

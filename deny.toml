@@ -1,65 +1,10 @@
 [advisories]
 version = 2
 yanked = "deny"
-# The following entries are pre-existing upstream dependency lag on the
-# kevintatou/authkestra fork (verified on fork commit 5b10f98, same on base
-# release 1d5d1c7 / v0.16.1), unrelated to #52's chrono/RSA fix scope.
-# Tracked in #56. Edge type (normal vs. dev) verified directly with
-# `cargo tree -i <pkg>@<version> -e normal --all-features` on the fork.
+# No advisory exceptions. Any future entry needs its own reason and tracking
+# issue (docs/engineering/engine-pin-policy.md). Keep the brackets on separate
+# lines: strict-audit scripts and workflows match this block.
 ignore = [
-  # Normal/runtime edge: authkestra-actix -> actix-web -> actix-http -> h2.
-  # Tracked in #56.
-  { id = "RUSTSEC-2026-0258", reason = "pre-existing upstream dependency-lag on kevintatou/authkestra fork (h2 0.3.27 via actix-http), unrelated to #52 chrono/rsa fix, tracked in #56" },
-
-  # Normal/runtime edge: authkestra-actix -> actix-web -> cookie. Requires
-  # the uncommon fork()-without-exec() deployment pattern to be exploitable.
-  # Tracked in #56.
-  { id = "RUSTSEC-2026-0594", reason = "pre-existing upstream dependency-lag on kevintatou/authkestra fork (cookie 0.16.2 via actix-web), unrelated to #52 chrono/rsa fix, tracked in #56" },
-
-  # Mixed edge: dev-only via the authkestra-example-diesel example crate,
-  # but also genuinely normal/runtime via sqlx-sqlite -> sqlx-macros -> sqlx,
-  # a real dependency of authkestra-engine. Tracked in #56.
-  { id = "RUSTSEC-2026-0459", reason = "pre-existing upstream dependency-lag on kevintatou/authkestra fork (libsqlite3-sys 0.30.1 via sqlx-sqlite and authkestra-example-diesel), unrelated to #52 chrono/rsa fix, tracked in #56" },
-
-  # Dev-only via authkestra-devsig's own [dev-dependencies]: its test
-  # fixture generates a fresh 2048-bit RSA key via RsaPrivateKey::new, which
-  # needs a CryptoRngCore-bound RNG. rsa 0.10 tightened that bound to
-  # rand_core::TryCryptoRng, which this workspace's rand 0.8/rand_core 0.6
-  # OsRng/ThreadRng do not implement, and rsa 0.10's only bound-compatible
-  # generator is hardcoded to 3072-bit, not the fixture's 2048-bit. Blocked
-  # on either a new getrandom-based RNG dependency or a test key-size
-  # change, both deliberately deferred rather than added here. Every other
-  # dev-only consumer of rsa 0.9.x (authkestra, authkestra-resource,
-  # authkestra-oidc) hit the identical wall and was reverted to rsa 0.9 for
-  # the same reason; only authkestra-engine's runtime dependency (which only
-  # loads keys, never generates them) moved to rsa 0.10. Tracked in #56.
-  { id = "RUSTSEC-2023-0071", reason = "deferred: authkestra-devsig dev-only RSA key generation is blocked on a rand_core 0.10 TryCryptoRng migration, unrelated to #52's runtime rsa fix (already applied to authkestra-engine), tracked in #56" },
-
-  # Dev-only via p256(dev) -> ecdsa -> elliptic-curve -> crypto-bigint,
-  # reachable from several first-party crates' dev-dependencies. Tracked in #56.
-  { id = "RUSTSEC-2026-0387", reason = "pre-existing upstream dependency-lag on kevintatou/authkestra fork (crypto-bigint 0.5.5 via p256 dev-dependencies), unrelated to #52 chrono/rsa fix, tracked in #56" },
-
-  # Normal/runtime edge: jsonwebtoken -> p256/p384 -> ecdsa, reachable from
-  # nearly every first-party crate via jsonwebtoken. Tracked in #56.
-  { crate = "ecdsa", version = "0.17.0", reason = "pre-existing upstream dependency-lag on kevintatou/authkestra fork (ecdsa 0.17.0 yanked, via jsonwebtoken), unrelated to #52 chrono/rsa fix, tracked in #56" },
-
-  # Yanked release line, normal/runtime edges: serde via actix-router ->
-  # actix-web; serde_core via axum; serde_derive via serde's own proc-macro
-  # dependency. Same root cause, same yanked version. Tracked in #56.
-  { crate = "serde", version = "1.0.229", reason = "pre-existing upstream dependency-lag on kevintatou/authkestra fork (serde 1.0.229 yanked, via actix-web), unrelated to #52 chrono/rsa fix, tracked in #56" },
-  { crate = "serde_core", version = "1.0.229", reason = "pre-existing upstream dependency-lag on kevintatou/authkestra fork (serde_core 1.0.229 yanked, via axum), unrelated to #52 chrono/rsa fix, tracked in #56" },
-  { crate = "serde_derive", version = "1.0.229", reason = "pre-existing upstream dependency-lag on kevintatou/authkestra fork (serde_derive 1.0.229 yanked, same release line as serde/serde_core), unrelated to #52 chrono/rsa fix, tracked in #56" },
-
-  # Normal/runtime edge: authkestra-policy -> cedar-policy -> cedar-policy-core
-  # -> chrono. This is NOT the advisory #52 was opened to fix -- that was
-  # forma's own first-party chrono usage across the Authkestra workspace
-  # (engine, OP, resource, SQLx chrono features, public store traits,
-  # session config), now fully migrated to the `time` crate on fork commit
-  # 5b10f98. This is a separate, narrower residual edge through cedar-policy
-  # (an external AWS crate behind the optional policy/ABAC feature), out of
-  # Kevin's control; clearing it needs an upstream cedar-policy migration off
-  # chrono, not chased here. Tracked in #56.
-  { id = "RUSTSEC-2026-0543", reason = "residual edge via authkestra-policy -> cedar-policy -> cedar-policy-core -> chrono, an external AWS crate behind the optional policy/ABAC feature -- NOT the first-party chrono usage #52 fixed (now migrated to `time` on fork commit 5b10f98), out of Kevin's control, tracked in #56" },
 ]
 
 [licenses]
