@@ -27,6 +27,7 @@ fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         && name != "forma"
         && name != "test"
+        && !matches!(name, "build" | "deps" | "examples" | "incremental")
 }
 
 fn write_new(path: &Path, contents: &str) -> Result<()> {
@@ -52,7 +53,7 @@ fn cargo(project: &Path, arguments: &[&str]) -> Result<()> {
 fn scaffold(name: &str, sdk: &Path, runtime: Option<&Path>) -> Result<()> {
     if !valid_name(name) {
         return Err(
-            "use a lowercase project name with letters, digits and hyphens (not forma or test)"
+            "use a lowercase project name with letters, digits and hyphens (avoid forma, test, build, deps, examples and incremental)"
                 .into(),
         );
     }
@@ -473,6 +474,10 @@ mod tests {
         for name in ["", "../oops", "a/b", "A", "1a", "forma", "test", "--flag"] {
             assert!(!valid_name(name));
         }
+        for name in ["build", "deps", "examples", "incremental"] {
+            assert!(!valid_name(name));
+        }
+        assert!(valid_name("build-service"));
         assert!(valid_name("my-identity-app"));
     }
 }
