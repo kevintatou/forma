@@ -281,7 +281,10 @@ mod merge_tests {
         next.insert(AccessToken, "team", ClaimValue::Integer(2))?;
         next.insert(IdToken, "team", ClaimValue::Integer(3))?;
 
-        assert!(matches!(claims.append(next), Err(LocalError::DuplicateClaim)));
+        assert!(matches!(
+            claims.append(next),
+            Err(LocalError::DuplicateClaim)
+        ));
         assert!(claims.get(AccessToken, "team").is_none());
         assert_eq!(claims.get(IdToken, "team"), Some(&ClaimValue::Integer(1)));
         Ok(())
