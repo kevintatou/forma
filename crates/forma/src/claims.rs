@@ -96,6 +96,11 @@ impl SyntheticClaims {
     // Merge into an owned, unpublished result. A collision stops the entire
     // enrichment operation; the caller never receives a partial claim set.
     fn append(&mut self, other: Self) -> Result<(), LocalError> {
+        if other.access.keys().any(|key| self.access.contains_key(key))
+            || other.id.keys().any(|key| self.id.contains_key(key))
+        {
+            return Err(LocalError::DuplicateClaim);
+        }
         for (name, value) in other.access {
             self.insert(ClaimTarget::AccessToken, name, value)?;
         }
@@ -260,5 +265,25 @@ impl<F: SyntheticClaimEnrichment, N: SyntheticClaimEnrichment> SyntheticClaimEnr
         let mut claims = self.first.enrich(context, identity).await?;
         claims.append(self.next.enrich(context, identity).await?)?;
         Ok(claims)
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    #[test]
+    fn id_collision_leaves_both_targets_unchanged() -> Result<(), LocalError> {
+        use ClaimTarget::{AccessToken, IdToken};
+        let mut claims = SyntheticClaims::new();
+        claims.insert(IdToken, "team", ClaimValue::Integer(1))?;
+        let mut next = SyntheticClaims::new();
+        next.insert(AccessToken, "team", ClaimValue::Integer(2))?;
+        next.insert(IdToken, "team", ClaimValue::Integer(3))?;
+
+        assert!(matches!(claims.append(next), Err(LocalError::DuplicateClaim)));
+        assert!(claims.get(AccessToken, "team").is_none());
+        assert_eq!(claims.get(IdToken, "team"), Some(&ClaimValue::Integer(1)));
+        Ok(())
     }
 }
