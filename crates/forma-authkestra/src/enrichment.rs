@@ -60,13 +60,11 @@ pub(super) fn grant_hook<E: SyntheticGrantEnrichment + 'static>(
                 .collect::<Result<Vec<_>, _>>()?;
             let context = SyntheticGrantContext::from_adapter(&client, &identity, &scopes)
                 .map_err(|_| PreSignClaimsError)?;
-            let proposed = tokio::time::timeout(
-                Duration::from_millis(500),
-                provider.enrich_grant(context),
-            )
-            .await
-            .map_err(|_| PreSignClaimsError)?
-            .map_err(|_| PreSignClaimsError)?;
+            let proposed =
+                tokio::time::timeout(Duration::from_millis(500), provider.enrich_grant(context))
+                    .await
+                    .map_err(|_| PreSignClaimsError)?
+                    .map_err(|_| PreSignClaimsError)?;
             project(&proposed, &scopes)
         })
     })
