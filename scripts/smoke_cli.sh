@@ -37,3 +37,17 @@ fi
 grep -F 'external mock: checkpoint resumed' "$workspace/inspect.log"
 grep -F 'claims enrichment: completed' "$workspace/inspect.log"
 cargo clippy --locked --offline --all-targets -- -D warnings
+
+# FOR-17-003: distinguish a real failing application test from a build error.
+mkdir -p tests
+cat >tests/negative.rs <<'RUST'
+#[test]
+fn rejected_login() {
+    panic!("forma-negative-login-probe");
+}
+RUST
+if "$cli" test >"$workspace/negative.log" 2>&1; then
+  echo "forma test reported success for a failing application test" >&2
+  exit 1
+fi
+grep -F 'forma-negative-login-probe' "$workspace/negative.log"
