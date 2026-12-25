@@ -1,6 +1,6 @@
 # Native Authkestra bridge (isolated experiment)
 
-A developer-owned native Forma application registers a loopback client and composes a synthetic login and check using only Forma contracts. The private test adapter delegates authorization code, PKCE, signing and token issuance to Authkestra OP 0.16.3.
+A developer-owned native Forma application registers a loopback client and composes a synthetic login and check using only Forma contracts. The private test adapter delegates authorization code, PKCE, signing and token issuance to Authkestra OP 0.17.0.
 
 The [browser evidence run](https://github.com/kevintatou/forma/actions/runs/50346747485) passed Clippy and all four tests: verified native ID token and code replay denial, native rejection of bad authentication/client/callback, wrong PKCE, and actual Chrome browser navigation through discovery, JWKS, authorization, token and callback endpoints. The test RP generates independent random state, nonce and PKCE, verifies ID token signature using browser Web Crypto, validates issuer/audience/subject/nonce/expiry and rejects replay. The lockfile and formatting captured from this run are committed for a locked rerun. No user passwords, production sessions, public listener, or token display.
 

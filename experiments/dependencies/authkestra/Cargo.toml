@@ -19,8 +19,8 @@ license = "Apache-2.0"
 # contribution proposal; this repo does not open PRs against upstream
 # Authkestra). This graph passes the dependency policy without advisory
 # exceptions. See #52 (closed) and #56.
-authkestra-op = { version = "=0.16.3", git = "https://github.com/kevintatou/authkestra", rev = "65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8" }
-authkestra-engine = { version = "=0.16.3", git = "https://github.com/kevintatou/authkestra", rev = "65b350a9cc8fbfa4fc0024118d2ea6b8b7a5bba8", features = ["memory"] }
+authkestra-op = { version = "=0.17.0", git = "https://github.com/kevintatou/authkestra", rev = "1032885307629a9f78ee297716dedfd50ce3720a" }
+authkestra-engine = { version = "=0.17.0", git = "https://github.com/kevintatou/authkestra", rev = "1032885307629a9f78ee297716dedfd50ce3720a", features = ["memory"] }
 jsonwebtoken = { version = "=12.0.0", features = ["rust_crypto"] }
 serde_json = "=1.0.157"
 tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "time"] }
