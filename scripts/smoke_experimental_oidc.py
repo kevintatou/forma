@@ -1,7 +1,8 @@
 """Run the opt-in source checkout starter against the isolated bridge.
 
 No production traffic or identity; the browser independently verifies signed
-synthetic tokens. Cold compilation and warm sign-in are reported separately.
+synthetic tokens. The clean-install mode measures the installed CLI, isolated
+Cargo caches, cold server startup and first verified login against the #7 gate.
 """
 import argparse
 import http.cookiejar
@@ -10,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
@@ -20,7 +22,10 @@ import time
 import tomllib
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--reuse-target", type=Path, help="Reuse a Cargo target directory for an explicitly warm build")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--reuse-target", type=Path, help="Reuse a Cargo target directory for an explicitly warm build")
+mode.add_argument("--clean-install", action="store_true",
+                  help="Install the CLI and build the app with fresh Cargo caches; enforce the 300-second onboarding gate")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 chrome = next((p for n in ("google-chrome", "google-chrome-stable", "chromium")
@@ -30,46 +35,95 @@ if chrome is None:
 env = dict(os.environ)
 env.pop("CARGO_TARGET_DIR", None)
 
-def run(args, cwd):
-    subprocess.run(args, cwd=cwd, env=env, check=True)
+ONBOARDING_LIMIT = 300
 
-smoke_started = time.monotonic()
-start = smoke_started
-run(["cargo", "build", "--locked", "-p", "forma", "--bin", "forma"], root)
-cli = root / "target/debug/forma"
-cli_build = time.monotonic() - start
+def run(command, cwd, timeout=None):
+    subprocess.run(command, cwd=cwd, env=env, check=True, timeout=timeout)
+
+def remaining(deadline):
+    if deadline is None:
+        return None
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise RuntimeError("Clean-install onboarding exceeded the 300-second budget")
+    return seconds
+
 with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     work = Path(directory)
     project = work / "first-login"
+    # Start with prerequisites installed and the trusted checkout present.
+    # No previously built CLI, Cargo registry/git cache or application target.
+    if args.clean_install:
+        env["CARGO_HOME"] = str(work / "cargo-home")
+        env["CARGO_TARGET_DIR"] = str(work / "cli-target")
+        print(f"Clean-install environment: {platform.platform()} "
+              f"({platform.machine()}, {os.cpu_count()} logical CPUs)", flush=True)
+        print("Revision: " + subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=root, env=env, text=True).strip(), flush=True)
+    smoke_started = time.monotonic()
+    deadline = smoke_started + ONBOARDING_LIMIT if args.clean_install else None
+    if args.clean_install:
+        run(["cargo", "install", "--locked", "--path", "crates/forma",
+             "--root", str(work / "install")], root, remaining(deadline))
+        cli = work / "install/bin/forma"
+        # Ensure the generated project cannot reuse the CLI compilation target.
+        env["CARGO_TARGET_DIR"] = str(work / "app-target")
+    else:
+        run(["cargo", "build", "--locked", "-p", "forma", "--bin", "forma"], root)
+        cli = root / "target/debug/forma"
+    cli_build = time.monotonic() - smoke_started
+    if not cli.is_file():
+        raise RuntimeError("CLI build/install did not produce the expected executable")
+    if not args.clean_install:
+        run([str(cli), "doctor", "--experimental-oidc"], work)
     start = time.monotonic()
-    run([str(cli), "doctor", "--experimental-oidc"], work)
-    run([str(cli), "new", "first-login", "--experimental-oidc"], work)
+    run([str(cli), "new", "first-login", "--experimental-oidc"], work, remaining(deadline))
     scaffold = time.monotonic() - start
-    run([str(cli), "doctor"], project)
-    missing = subprocess.run([str(cli), "doctor"], cwd=project, env={**env, "PATH": ""}, capture_output=True, text=True)
-    if missing.returncode == 0 or "[missing] rustup on PATH" not in missing.stdout or "Install Rust using rustup" not in missing.stdout:
-        raise RuntimeError("Doctor did not diagnose missing prerequisites")
-    # Audit the generated project, not just the bridge's own lockfile.
-    tree = subprocess.check_output(["cargo", "tree", "--locked", "-e", "all"], cwd=project, env=env, text=True)
-    if re.search(r"(^|[\s])chrono v[0-9]", tree):
-        raise SystemExit("Active Chrono dependency in generated app")
-    policy, replaced = re.subn(r"(?ms)^ignore = \[.*?^\]$", "ignore = []", (root / "deny.toml").read_text())
-    if replaced != 1 or tomllib.loads(policy)["advisories"]["ignore"] != []:
-        raise SystemExit("Unexpected advisory policy format")
-    (project / "deny.toml").write_text(policy)
-    run(["cargo", "deny", "--locked", "check"], project)
+
+    def audit_generated_project_and_doctor():
+        if args.clean_install:
+            run([str(cli), "doctor", "--experimental-oidc"], work)
+        run([str(cli), "doctor"], project)
+        missing = subprocess.run([str(cli), "doctor"], cwd=project, env={**env, "PATH": ""},
+                                 capture_output=True, text=True)
+        if (missing.returncode == 0 or "[missing] rustup on PATH" not in missing.stdout
+                or "Install Rust using rustup" not in missing.stdout
+                or "[missing] OpenSSL on PATH" not in missing.stdout):
+            raise RuntimeError("Doctor did not diagnose missing prerequisites")
+        # Audit the generated project, not just the bridge's own lockfile.
+        tree = subprocess.check_output(["cargo", "tree", "--locked", "-e", "all"], cwd=project, env=env, text=True)
+        if re.search(r"(^|[\s])chrono v[0-9]", tree):
+            raise SystemExit("Active Chrono dependency in generated app")
+        policy, replaced = re.subn(r"(?ms)^ignore = \[.*?^\]$", "ignore = []", (root / "deny.toml").read_text())
+        if replaced != 1 or tomllib.loads(policy)["advisories"]["ignore"] != []:
+            raise SystemExit("Unexpected advisory policy format")
+        (project / "deny.toml").write_text(policy)
+        run(["cargo", "deny", "--locked", "check"], project)
+
+    def verify_tests():
+        run([str(cli), "test"], project)
+        run(["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"], project)
+
     if args.reuse_target:
         env["CARGO_TARGET_DIR"] = str(args.reuse_target.resolve())
-    start = time.monotonic()
-    run(["cargo", "build", "--locked"], project)
-    compile_seconds = time.monotonic() - start
-    run([str(cli), "test"], project)
-    run(["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"], project)
+    # The generated dependency graph must pass its audit before any app code
+    # runs in either mode. This CI-only cost is included in the conservative
+    # end-to-end cold measurement, not hidden from the user.
+    audit_started = time.monotonic()
+    audit_generated_project_and_doctor()
+    audit_seconds = time.monotonic() - audit_started
+    if not args.clean_install:
+        start = time.monotonic()
+        run(["cargo", "build", "--locked"], project)
+        compile_seconds = time.monotonic() - start
+        verify_tests()
     if subprocess.run([str(cli), "inspect"], cwd=project, env=env,
                       capture_output=True).returncode == 0:
         raise SystemExit("Inspector must fail explicitly before a trace exists")
     def verify_login(expected_tier, should_pass=True, resumed=False):
         attempt = ("resumed-" if resumed else "") + (expected_tier if should_pass else "mismatch-" + expected_tier)
+        first_deadline = deadline if attempt == "gold" else None
+        remaining(first_deadline)
         with (work / f"dev-{attempt}.log").open("w+") as log:
             start = time.monotonic()
             server = subprocess.Popen([str(cli), "dev"] + (["--mock-external"] if resumed else []), cwd=project, env=env,
@@ -77,7 +131,8 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
             watcher = live_browser = None
             try:
                 url = None
-                for _ in range(600):
+                startup_deadline = first_deadline if first_deadline is not None else time.monotonic() + 60
+                while time.monotonic() < startup_deadline:
                     log.seek(0)
                     match = re.search(r"^Forma synthetic development preview: (http://127\.0\.0\.1:[0-9]+/)$",
                                       log.read(), re.MULTILINE)
@@ -207,7 +262,9 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                      "--virtual-time-budget=15000", "--dump-dom",
                      f"--user-data-dir={work / ('chrome-' + attempt)}",
                      url + "?auto=1&expected-tier=" + expected_tier],
-                    capture_output=True, text=True, timeout=60, check=True, env=env)
+                    capture_output=True, text=True,
+                    timeout=min(60, remaining(first_deadline)) if first_deadline is not None else 60,
+                    check=True, env=env)
                 if not should_pass:
                     if ('data-result="failed"' not in browser.stdout or
                             'data-reason="unexpected signed tier"' not in browser.stdout):
@@ -225,11 +282,19 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                 if attempt == "gold":
                     if not 0 < warm <= verified_at - smoke_started:
                         raise RuntimeError("Invalid first verified login timing")
-                    target = "reused" if args.reuse_target else "fresh"
-                    print(f"CLI build start to first verified browser result: "
-                          f"{verified_at - smoke_started:.3f}s "
-                          f"({target} application target; includes preflight and audits; "
-                          "excludes checkout and tool installation)", flush=True)
+                    elapsed = verified_at - smoke_started
+                    if args.clean_install:
+                        print(f"Clean-install start to first verified browser result: {elapsed:.3f}s "
+                              "(fresh Cargo home and targets; includes CLI install, scaffold, "
+                              "preflight/audit, cold dev startup, wire probes and browser verification; "
+                              "excludes checkout, prerequisite installation and later regression tests)", flush=True)
+                        if elapsed > ONBOARDING_LIMIT:
+                            raise RuntimeError("Clean-install onboarding exceeded the 300-second budget")
+                    else:
+                        target = "reused" if args.reuse_target else "fresh"
+                        print(f"CLI build start to first verified browser result: {elapsed:.3f}s "
+                              f"({target} application target; includes preflight and audits; "
+                              "excludes checkout and tool installation)", flush=True)
                 trace = subprocess.check_output([str(cli), "inspect"], cwd=project, env=env, text=True)
                 def ids(step, outcome):
                     return set(re.findall(rf"operation (\d+): {step} — {outcome} \(", trace))
@@ -379,11 +444,20 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                         server.wait()
 
     startup, warm = verify_login("gold")
-    build_kind = "cached" if args.reuse_target else "cold target"
-    print(f"CLI build: {cli_build:.1f}s; scaffold: {scaffold:.1f}s; "
-          f"{build_kind} application build: {compile_seconds:.1f}s; "
-          f"warm startup: {startup:.1f}s; warm browser login: {warm:.1f}s")
-    print(f"Sum of measured build/scaffold/startup/browser stages: {cli_build + scaffold + compile_seconds + startup + warm:.1f}s (excludes audits, doctor, test and clippy; not human onboarding or clean-machine install).")
+    if args.clean_install:
+        print(f"Cold CLI install: {cli_build:.1f}s; scaffold: {scaffold:.1f}s; "
+              f"CI preflight + audit: {audit_seconds:.1f}s; "
+              f"cold application build + server startup: {startup:.1f}s; browser login: {warm:.1f}s",
+              flush=True)
+        # Preserve the repeatable regression and lint gates; they are not
+        # necessary developer commands for obtaining the first verified login.
+        verify_tests()
+    else:
+        build_kind = "cached" if args.reuse_target else "cold target"
+        print(f"CLI build: {cli_build:.1f}s; scaffold: {scaffold:.1f}s; "
+              f"{build_kind} application build: {compile_seconds:.1f}s; "
+              f"warm startup: {startup:.1f}s; warm browser login: {warm:.1f}s")
+        print(f"Sum of measured build/scaffold/startup/browser stages: {cli_build + scaffold + compile_seconds + startup + warm:.1f}s (excludes audits, doctor, test and clippy; not human onboarding or clean-machine install).")
     print("Generated starter: independent browser verification and replay denial passed.")
 
     # Edit only the generated developer-owned application; no change to the runtime or browser.
