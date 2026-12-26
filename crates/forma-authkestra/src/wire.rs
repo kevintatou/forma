@@ -2,6 +2,8 @@
 //! No native protocol-engine objects are exposed. These serializers neither
 //! mount endpoints nor authenticate requests. Never log the token document.
 
+pub mod requests;
+
 use forma::{EngineError, IssuedTokens, OidcMetadata};
 use serde_json::{Value, json};
 
