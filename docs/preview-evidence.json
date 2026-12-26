@@ -134,5 +134,24 @@
       "reusable_required_policy_blocks_denied_flow_before_identity_returns"
     ],
     "limits": "Local synthetic required flow check and redacted decision enums; no production authorization, external adapter, resource enforcement or detailed Inspector reasons."
+  },
+  {
+    "id": "PREVIEW-10",
+    "title": "Bounded typed synthetic extensions with least privilege",
+    "requirements": [
+      "FOR-09-001",
+      "FOR-09-003",
+      "FOR-09-004"
+    ],
+    "suite": "extension_contract",
+    "tests": [
+      "unauthorized_capability_is_latched_and_invocation_local",
+      "preexisting_stop_never_invokes_extension",
+      "stop_observed_during_poll_overrides_success",
+      "cancelled_pending_extension_is_dropped",
+      "required_extension_failure_stops_identity_return",
+      "invalid_budget_is_rejected"
+    ],
+    "limits": "Trusted cooperative Rust extensions only; caller supplies timer/cancellation wake-up. No native sandbox, detached work or external side-effect rollback."
   }
 ]
