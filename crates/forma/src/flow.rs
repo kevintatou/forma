@@ -1,4 +1,4 @@
-use crate::preview_inspector::{FlowKind, FlowLabel, FlowPhase, FlowResult};
+use crate::preview_inspector::{FlowKind, FlowLabel, FlowPhase, FlowResult, ReasonSlot};
 use crate::{LocalError, SyntheticAuthentication, SyntheticContext, SyntheticIdentity};
 use std::{future::Future, time::Instant};
 
@@ -111,7 +111,7 @@ impl<A: SyntheticAuthentication> SyntheticAuthentication for SyntheticFlow<A> {
             })
             .await;
         if self.plan.len() == 1 {
-            context.record_flow(1, FlowPhase::Run, result(&value), started.elapsed());
+            context.record_flow(1, FlowPhase::Run, result(&value), started.elapsed(), None);
         }
         value
     }
@@ -129,20 +129,30 @@ impl<A: SyntheticAuthentication, C: SyntheticCheck> SyntheticAuthentication for 
         context: SyntheticContext<'_>,
     ) -> Result<SyntheticIdentity, LocalError> {
         let identity = self.authentication.authenticate(context).await?;
-        let started = Instant::now();
-        let checked = self
-            .check
-            .check(context.without_observation(), &identity)
-            .await;
-        context.record_flow(
-            self.stage,
-            FlowPhase::Run,
-            result(&checked),
-            started.elapsed(),
-        );
-        checked?;
+        run_check(&self.check, self.stage, context, &identity).await?;
         Ok(identity)
     }
+}
+
+async fn run_check<C: SyntheticCheck>(
+    check: &C,
+    stage: usize,
+    context: SyntheticContext<'_>,
+    identity: &SyntheticIdentity,
+) -> Result<(), LocalError> {
+    let started = Instant::now();
+    let reason = ReasonSlot::default();
+    let checked = check
+        .check(context.without_observation().explaining(&reason), identity)
+        .await;
+    context.record_flow(
+        stage,
+        FlowPhase::Run,
+        result(&checked),
+        started.elapsed(),
+        reason.get(),
+    );
+    checked
 }
 
 struct ConditionalChecked<A, P, C> {
@@ -170,20 +180,15 @@ where
             Ok(false) => FlowResult::Skipped,
             Err(_) => FlowResult::Rejected,
         };
-        context.record_flow(self.stage, FlowPhase::Decision, decision, started.elapsed());
+        context.record_flow(
+            self.stage,
+            FlowPhase::Decision,
+            decision,
+            started.elapsed(),
+            None,
+        );
         if required? {
-            let started = Instant::now();
-            let checked = self
-                .check
-                .check(context.without_observation(), &identity)
-                .await;
-            context.record_flow(
-                self.stage,
-                FlowPhase::Run,
-                result(&checked),
-                started.elapsed(),
-            );
-            checked?;
+            run_check(&self.check, self.stage, context, &identity).await?;
         }
         Ok(identity)
     }

@@ -2,6 +2,7 @@
 //!
 //! Facts must come from trusted application code, never unverified request
 //! claims. This is not a production policy engine or an OAuth scope grant.
+use crate::preview_inspector::FlowReason;
 use crate::{ClientId, LocalError, SyntheticCheck, SyntheticContext, SyntheticIdentity};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::{Future, ready};
@@ -324,6 +325,18 @@ where
             ),
             Err(_) => PolicyDecision::Deny(PolicyDenial::EvaluationFailed),
         };
+        context.explain(match decision {
+            PolicyDecision::Permit => FlowReason::PolicyPermit,
+            PolicyDecision::Deny(denial) => match denial {
+                PolicyDenial::MissingContext => FlowReason::PolicyMissingContext,
+                PolicyDenial::ContextMismatch => FlowReason::PolicyContextMismatch,
+                PolicyDenial::NoApplicablePolicy => FlowReason::PolicyNoApplicablePolicy,
+                PolicyDenial::MissingRole => FlowReason::PolicyMissingRole,
+                PolicyDenial::MissingAttribute => FlowReason::PolicyMissingAttribute,
+                PolicyDenial::AttributeMismatch => FlowReason::PolicyAttributeMismatch,
+                PolicyDenial::EvaluationFailed => FlowReason::PolicyEvaluationFailed,
+            },
+        });
         ready(decision.enforce())
     }
 }

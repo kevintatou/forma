@@ -41,8 +41,10 @@ coercion. Missing facts, a different client/subject/action binding, an
 empty or inapplicable native policy, or evaluation failure cannot produce
 a successful check. A required failure stops the flow before it returns an
 identity to an engine. Code can test `evaluate_synthetic_policy` directly
-and assert redacted denial enums. The existing Inspector shows the required
-component outcome, not specific policy reasons or input values.
+and assert redacted denial enums. In an observed `SyntheticFlow`, the
+Inspector labels the stage with the fixed decision (permit, or the denial
+kind such as missing role or attribute mismatch). It never records role or
+attribute names, values or the subject.
 
 ## Trust boundary and limits
 
@@ -65,5 +67,4 @@ component outcome, not specific policy reasons or input values.
   as an alternate production path.
 
 Verification is limited to the named policy contract tests and required
-synthetic flow enforcement. Detailed Inspector reasons and external-provider
-conformance remain open. No real identities or production use.
+synthetic flow enforcement. External-provider conformance remains open. No real identities or production use.
