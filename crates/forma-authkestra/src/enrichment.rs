@@ -40,11 +40,7 @@ fn project(
     Ok(result)
 }
 
-pub(super) fn grant_hook<E, O>(
-    client: LocalClient,
-    provider: E,
-    observer: O,
-) -> PreSignHook
+pub(super) fn grant_hook<E, O>(client: LocalClient, provider: E, observer: O) -> PreSignHook
 where
     E: SyntheticGrantEnrichment + 'static,
     O: Fn(bool, Duration) + Send + Sync + 'static,
@@ -72,11 +68,13 @@ where
                     .collect::<Result<Vec<_>, _>>()?;
                 let context = SyntheticGrantContext::from_adapter(&client, &identity, &scopes)
                     .map_err(|_| PreSignClaimsError)?;
-                let proposed =
-                    tokio::time::timeout(Duration::from_millis(500), provider.enrich_grant(context))
-                        .await
-                        .map_err(|_| PreSignClaimsError)?
-                        .map_err(|_| PreSignClaimsError)?;
+                let proposed = tokio::time::timeout(
+                    Duration::from_millis(500),
+                    provider.enrich_grant(context),
+                )
+                .await
+                .map_err(|_| PreSignClaimsError)?
+                .map_err(|_| PreSignClaimsError)?;
                 project(&proposed, &scopes)
             }
             .await;
