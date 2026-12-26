@@ -101,7 +101,13 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
         run(["cargo", "deny", "--locked", "check"], project)
 
     def verify_tests():
-        run([str(cli), "test"], project)
+        report = subprocess.check_output([str(cli), "test"], cwd=project, env=env, text=True)
+        for name in ("active_account_signs_in_and_inactive_account_is_denied",
+                     "unknown_client_and_unregistered_redirect_are_refused",
+                     "protocol_claims_cannot_be_overwritten",
+                     "separates_claims_and_requires_profile"):
+            if f"test tests::{name} ... ok" not in report:
+                raise SystemExit(f"Starter regression did not run: {name}")
         run(["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"], project)
 
     if args.reuse_target:
