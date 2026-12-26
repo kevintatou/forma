@@ -157,9 +157,10 @@ impl LocalClient {
 pub struct SyntheticContext<'a> {
     client: &'a LocalClient,
     observation: Option<(&'a crate::preview_inspector::PreviewTrace, u64)>,
+    reason: Option<&'a crate::preview_inspector::ReasonSlot>,
 }
 
-impl SyntheticContext<'_> {
+impl<'a> SyntheticContext<'a> {
     pub fn client(&self) -> &LocalClient {
         self.client
     }
@@ -167,7 +168,27 @@ impl SyntheticContext<'_> {
     pub(crate) fn without_observation(self) -> Self {
         Self {
             observation: None,
+            reason: None,
             ..self
+        }
+    }
+
+    pub(crate) fn explaining<'b>(
+        self,
+        reason: &'b crate::preview_inspector::ReasonSlot,
+    ) -> SyntheticContext<'b>
+    where
+        'a: 'b,
+    {
+        SyntheticContext {
+            reason: Some(reason),
+            ..self
+        }
+    }
+
+    pub(crate) fn explain(&self, reason: crate::preview_inspector::FlowReason) {
+        if let Some(slot) = self.reason {
+            slot.set(reason);
         }
     }
 
@@ -177,9 +198,10 @@ impl SyntheticContext<'_> {
         phase: crate::preview_inspector::FlowPhase,
         result: crate::preview_inspector::FlowResult,
         elapsed: std::time::Duration,
+        reason: Option<crate::preview_inspector::FlowReason>,
     ) {
         if let Some((trace, operation)) = self.observation {
-            trace.record_component(operation, stage, phase, result, elapsed);
+            trace.record_component(operation, stage, phase, result, elapsed, reason);
         }
     }
 }
@@ -288,6 +310,7 @@ impl<A: SyntheticAuthentication> LocalApplication<A> {
             .authenticate(SyntheticContext {
                 client,
                 observation,
+                reason: None,
             })
             .await
     }
@@ -307,6 +330,7 @@ impl<A: SyntheticAuthentication> LocalApplication<A> {
                 SyntheticContext {
                     client,
                     observation: None,
+                    reason: None,
                 },
                 &identity,
             )

@@ -120,8 +120,8 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     if subprocess.run([str(cli), "inspect"], cwd=project, env=env,
                       capture_output=True).returncode == 0:
         raise SystemExit("Inspector must fail explicitly before a trace exists")
-    def verify_login(expected_tier, should_pass=True, resumed=False):
-        attempt = ("resumed-" if resumed else "") + (expected_tier if should_pass else "mismatch-" + expected_tier)
+    def verify_login(expected_tier, should_pass=True, resumed=False, denied=False):
+        attempt = ("denied-" if denied else "") + ("resumed-" if resumed else "") + (expected_tier if should_pass else "mismatch-" + expected_tier)
         first_deadline = deadline if attempt == "gold" else None
         remaining(first_deadline)
         with (work / f"dev-{attempt}.log").open("w+") as log:
@@ -265,6 +265,19 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                     capture_output=True, text=True,
                     timeout=min(60, remaining(first_deadline)) if first_deadline is not None else 60,
                     check=True, env=env)
+                if denied:
+                    if 'data-result="verified"' in browser.stdout:
+                        raise RuntimeError("Denied sign-in policy still produced a verified login")
+                    trace = subprocess.check_output([str(cli), "inspect"], cwd=project, env=env, text=True)
+                    if (not re.search(r"component 4: required check — rejected \(\d+ ms\) — policy deny: attribute mismatch", trace)
+                            or "token exchange" in trace or "authorization redirect" in trace):
+                        raise RuntimeError("Policy denial was not enforced and explained")
+                    snapshot = Path(subprocess.check_output([str(cli), "inspect", "--ui", "--no-open"],
+                                                            cwd=project, env=env, text=True).strip())
+                    if '<span class="node-reason">policy deny: attribute mismatch</span>' not in snapshot.read_text():
+                        raise RuntimeError("Policy denial missing from the flow view")
+                    print("Developer-denied sign-in policy stopped issuance and was explained safely.")
+                    return None
                 if not should_pass:
                     if ('data-result="failed"' not in browser.stdout or
                             'data-reason="unexpected signed tier"' not in browser.stdout):
@@ -362,6 +375,8 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                     conditional = "accepted" if expected_tier == "silver" else "skipped"
                     if f"operation {op}: component 3: conditional decision — {conditional}" not in trace:
                         raise RuntimeError("Unexpected conditional flow decision")
+                    if not re.search(rf"operation {op}: component 4: required check — accepted \(\d+ ms\) — policy permit", trace):
+                        raise RuntimeError("Sign-in policy decision was not explained")
                     ran = f"operation {op}: component 3: conditional check — accepted" in trace
                     if ran != (conditional == "accepted"):
                         raise RuntimeError("Conditional check execution did not match decision")
@@ -369,7 +384,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                 if not files:
                     raise RuntimeError("Missing observed Inspector trace")
                 raw = files[-1].read_text()
-                if any(not re.fullmatch(r"(?:[0-9]+ (authentication|external_provider_start|external_provider_poll|journey_cancel|journey_expire|authorization_redirect|pre_sign_enrichment|token_exchange) (accepted|rejected|returned|waiting|cancelled|expired) [0-9]+|link [0-9]+ [0-9]+|flow [0-9]+ login(?::[A-Za-z0-9_~-]{1,40})?(?: (?:required|conditional)(?::[A-Za-z0-9_~-]{1,40})?)*|component [0-9]+ [0-9]+ (?:run|decision) (?:accepted|rejected|skipped) [0-9]+)", line) for line in raw.splitlines()):
+                if any(not re.fullmatch(r"(?:[0-9]+ (authentication|external_provider_start|external_provider_poll|journey_cancel|journey_expire|authorization_redirect|pre_sign_enrichment|token_exchange) (accepted|rejected|returned|waiting|cancelled|expired) [0-9]+|link [0-9]+ [0-9]+|flow [0-9]+ login(?::[A-Za-z0-9_~-]{1,40})?(?: (?:required|conditional)(?::[A-Za-z0-9_~-]{1,40})?)*|component [0-9]+ [0-9]+ (?:run|decision) (?:accepted|rejected|skipped) [0-9]+(?: (?:policy|extension)_[a-z_]+)?)", line) for line in raw.splitlines()):
                     raise RuntimeError("Unexpected data in Inspector storage")
                 if files[-1].stat().st_mode & 0o077:
                     raise RuntimeError("Inspector file is not private")
@@ -419,7 +434,9 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                         raise RuntimeError("Flow graph does not match app-owned composition and conditional path")
                 if not resumed:
                     expected_label = "Verify additional subject" if expected_tier == "silver" else "Additional synthetic check"
-                    if not all(name in view for name in ("Synthetic login", "Verify synthetic subject", expected_label)):
+                    if '<span class="node-reason">policy permit</span>' not in view:
+                        raise RuntimeError("Policy decision missing from the flow view")
+                    if not all(name in view for name in ("Synthetic login", "Verify synthetic subject", expected_label, "Sign-in policy")):
                         raise RuntimeError("Developer-authored flow labels were not rendered")
                 print("Flow Inspector: modeled branch and actual execution paths rendered; Trace remains available.")
                 print("Visual Inspector: browser rendered the verified journey and independent replay rejection.")
@@ -473,6 +490,13 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     print("Developer-edited claims and conditional check verified: gold/skip to silver/execute.")
     verify_login("silver", resumed=True)
     print("Resumed mock-provider OIDC journey verified end-to-end.")
+    edited = source.read_text()
+    active = "const ACCOUNT_ACTIVE: bool = true;"
+    if edited.count(active) != 1:
+        raise RuntimeError("Starter must expose exactly one editable policy fact")
+    source.write_text(edited.replace(active, "const ACCOUNT_ACTIVE: bool = false;"))
+    run(["cargo", "build", "--locked"], project)
+    verify_login("silver", denied=True)
 
     # The local reader never echoes corrupt or free-form trace data.
     latest = sorted((project / ".forma-preview").glob("run-*.events"))[-1]

@@ -3,6 +3,7 @@
 //! The host owns the deadline/cancellation wake-up. The SDK rejects late
 //! results even if a cooperatively polled extension returns success.
 //! This is not a native-code sandbox or a production execution boundary.
+use crate::preview_inspector::FlowReason;
 use crate::{ClientId, LocalError, SyntheticCheck, SyntheticContext, SyntheticIdentity};
 use std::{
     future::{Future, poll_fn},
@@ -246,7 +247,7 @@ where
         context: SyntheticContext<'_>,
         identity: &SyntheticIdentity,
     ) -> Result<(), LocalError> {
-        execute_synthetic_extension(
+        let outcome = execute_synthetic_extension(
             &self.extension,
             context.client().id(),
             identity,
@@ -254,8 +255,16 @@ where
             self.budget,
             &self.signal,
         )
-        .await
-        .map_err(|_| LocalError::AuthenticationDenied)
+        .await;
+        context.explain(match outcome {
+            Ok(()) => FlowReason::ExtensionCompleted,
+            Err(ExtensionError::CapabilityDenied) => FlowReason::ExtensionCapabilityDenied,
+            Err(ExtensionError::Rejected) => FlowReason::ExtensionRejected,
+            Err(ExtensionError::DeadlineExceeded) => FlowReason::ExtensionDeadlineExceeded,
+            Err(ExtensionError::Cancelled) => FlowReason::ExtensionCancelled,
+            Err(ExtensionError::InvalidBudget) => FlowReason::ExtensionInvalidBudget,
+        });
+        outcome.map_err(|_| LocalError::AuthenticationDenied)
     }
 }
 

@@ -3,6 +3,7 @@ use forma::{
     ClaimTarget, ClaimValue, ClientId, LocalApplication, LocalClient, LocalError, LocalScope,
     LoopbackRedirect, SyntheticAuthentication, SyntheticClaims, SyntheticContext,
     SyntheticGrantContext, SyntheticGrantEnrichment, SyntheticIdentity, SyntheticCheck, SyntheticFlow,
+    NativePolicy, PolicyAction, PolicyError, PolicyValue, SyntheticPolicyCheck, SyntheticPolicyFacts,
 };
 use forma_native_authkestra_bridge::{run_local, run_local_with_mock_external};
 
@@ -23,6 +24,26 @@ impl SyntheticCheck for SyntheticSubjectCheck {
 
 // Change this to true to exercise the additional (synthetic) conditional check.
 const REQUIRE_ADDITIONAL_CHECK: bool = false;
+
+// Change this to false to see the sign-in policy deny in the Inspector.
+const ACCOUNT_ACTIVE: bool = true;
+
+// A code-owned role + attribute policy over fixed synthetic facts.
+fn sign_in_policy() -> Result<impl SyntheticCheck, PolicyError> {
+    let sign_in = PolicyAction::new("sign-in")?;
+    let policy = NativePolicy::new(sign_in.clone())
+        .require_role("member")?
+        .require_attribute("account_active", PolicyValue::Bool(true))?;
+    Ok(SyntheticPolicyCheck::new(
+        sign_in,
+        policy,
+        |client: &ClientId, subject: &SyntheticIdentity, action: &PolicyAction| {
+            SyntheticPolicyFacts::new(client, subject, action)
+                .with_role("member")?
+                .with_attribute("account_active", PolicyValue::Bool(ACCOUNT_ACTIVE))
+        },
+    ))
+}
 
 // Change this synthetic tier, restart forma dev, and sign in again.
 const MEMBERSHIP_TIER: &str = "gold";
@@ -78,7 +99,8 @@ fn application(address: std::net::SocketAddr) -> Result<LocalApplication<impl Sy
     let flow = SyntheticFlow::new(Login).named("Synthetic login")?
         .then(SyntheticSubjectCheck).named("Verify synthetic subject")?
         .then_if(|_, _| Ok(REQUIRE_ADDITIONAL_CHECK), SyntheticSubjectCheck)
-        .named("Additional synthetic check")?;
+        .named("Additional synthetic check")?
+        .then(sign_in_policy()?).named("Sign-in policy")?;
     let mut app = LocalApplication::new(flow);
     app.register(
         LocalClient::new(

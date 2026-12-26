@@ -161,6 +161,14 @@ watch file when no longer needed. Invalid traces stop the watcher and withdraw
 its view; no malformed content is rendered. `--no-open` also works with watch.
 The default synthetic starter and production engine selection are unchanged.
 
+Stages that run the built-in policy or extension checks also show a fixed,
+redacted explanation such as `policy permit`, `policy deny: missing role` or
+`extension failed: deadline exceeded`. Input names and values are never
+recorded. A composite check shows the last built-in explanation that agrees
+with its enforced result. The generated app has a `Sign-in policy` stage:
+set `ACCOUNT_ACTIVE` to false, restart and sign in to see
+`policy deny: attribute mismatch` with no token issued.
+
 The generated app includes a required synthetic subject check and a conditional
 additional synthetic check. Edit REQUIRE_ADDITIONAL_CHECK from false to true
 and restart to see the not-required branch change to executed. This is a
