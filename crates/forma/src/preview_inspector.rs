@@ -4,7 +4,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -100,6 +103,125 @@ impl FlowResult {
             Self::Rejected => "rejected",
             Self::Skipped => "skipped",
         }
+    }
+}
+
+/// Closed set of redacted explanations reported by the built-in policy and
+/// extension checks. No variant can carry runtime text or input values.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FlowReason {
+    PolicyPermit,
+    PolicyMissingContext,
+    PolicyContextMismatch,
+    PolicyNoApplicablePolicy,
+    PolicyMissingRole,
+    PolicyMissingAttribute,
+    PolicyAttributeMismatch,
+    PolicyEvaluationFailed,
+    ExtensionCompleted,
+    ExtensionCapabilityDenied,
+    ExtensionRejected,
+    ExtensionDeadlineExceeded,
+    ExtensionCancelled,
+    ExtensionInvalidBudget,
+}
+
+impl FlowReason {
+    const ALL: [Self; 14] = [
+        Self::PolicyPermit,
+        Self::PolicyMissingContext,
+        Self::PolicyContextMismatch,
+        Self::PolicyNoApplicablePolicy,
+        Self::PolicyMissingRole,
+        Self::PolicyMissingAttribute,
+        Self::PolicyAttributeMismatch,
+        Self::PolicyEvaluationFailed,
+        Self::ExtensionCompleted,
+        Self::ExtensionCapabilityDenied,
+        Self::ExtensionRejected,
+        Self::ExtensionDeadlineExceeded,
+        Self::ExtensionCancelled,
+        Self::ExtensionInvalidBudget,
+    ];
+
+    /// Stable wire code and the fixed text shown to the developer.
+    fn text(self) -> (&'static str, &'static str) {
+        match self {
+            Self::PolicyPermit => ("policy_permit", "policy permit"),
+            Self::PolicyMissingContext => {
+                ("policy_missing_context", "policy deny: missing context")
+            }
+            Self::PolicyContextMismatch => {
+                ("policy_context_mismatch", "policy deny: context mismatch")
+            }
+            Self::PolicyNoApplicablePolicy => (
+                "policy_no_applicable_policy",
+                "policy deny: no applicable policy",
+            ),
+            Self::PolicyMissingRole => ("policy_missing_role", "policy deny: missing role"),
+            Self::PolicyMissingAttribute => {
+                ("policy_missing_attribute", "policy deny: missing attribute")
+            }
+            Self::PolicyAttributeMismatch => (
+                "policy_attribute_mismatch",
+                "policy deny: attribute mismatch",
+            ),
+            Self::PolicyEvaluationFailed => {
+                ("policy_evaluation_failed", "policy deny: evaluation failed")
+            }
+            Self::ExtensionCompleted => ("extension_completed", "extension completed"),
+            Self::ExtensionCapabilityDenied => (
+                "extension_capability_denied",
+                "extension failed: capability denied",
+            ),
+            Self::ExtensionRejected => ("extension_rejected", "extension failed: rejected"),
+            Self::ExtensionDeadlineExceeded => (
+                "extension_deadline_exceeded",
+                "extension failed: deadline exceeded",
+            ),
+            Self::ExtensionCancelled => ("extension_cancelled", "extension failed: cancelled"),
+            Self::ExtensionInvalidBudget => (
+                "extension_invalid_budget",
+                "extension failed: invalid budget",
+            ),
+        }
+    }
+
+    fn parse(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|reason| reason.text().0 == code)
+    }
+
+    /// A success explanation may only accompany an accepted stage, and a
+    /// failure explanation only a rejected one.
+    fn matches(self, result: FlowResult) -> bool {
+        match result {
+            FlowResult::Accepted => {
+                matches!(self, Self::PolicyPermit | Self::ExtensionCompleted)
+            }
+            FlowResult::Rejected => !matches!(self, Self::PolicyPermit | Self::ExtensionCompleted),
+            FlowResult::Skipped => false,
+        }
+    }
+}
+
+/// Invocation-local holder for the reason of one composed check.
+#[derive(Default)]
+pub(crate) struct ReasonSlot(AtomicU8);
+
+impl ReasonSlot {
+    pub(crate) fn set(&self, reason: FlowReason) {
+        // Zero means "no explanation"; codes are one-based positions in ALL.
+        let code = FlowReason::ALL
+            .iter()
+            .position(|candidate| *candidate == reason)
+            .map_or(0, |index| index as u8 + 1);
+        self.0.store(code, Ordering::SeqCst);
+    }
+
+    pub(crate) fn get(&self) -> Option<FlowReason> {
+        let code = usize::from(self.0.load(Ordering::SeqCst));
+        code.checked_sub(1)
+            .and_then(|index| FlowReason::ALL.get(index).copied())
     }
 }
 
@@ -279,12 +401,19 @@ impl PreviewTrace {
         phase: FlowPhase,
         result: FlowResult,
         elapsed: Duration,
+        reason: Option<FlowReason>,
     ) {
         if operation == 0 || !(1..=MAX_FLOW_STAGES).contains(&stage) {
             return;
         }
+        // A composite check may run a built-in check and then decide otherwise;
+        // never record an explanation that contradicts the enforced result.
+        let reason = reason
+            .filter(|reason| reason.matches(result))
+            .map(|reason| format!(" {}", reason.text().0))
+            .unwrap_or_default();
         self.append_record(&format!(
-            "component {operation} {stage} {} {} {}\n",
+            "component {operation} {stage} {} {} {}{reason}\n",
             phase.label(),
             result.label(),
             elapsed.as_millis().min(u128::from(u64::MAX))
@@ -346,6 +475,13 @@ struct Event {
     step: &'static str,
     outcome: &'static str,
     millis: u64,
+    reason: Option<FlowReason>,
+}
+
+impl Event {
+    fn reason_text(&self) -> Option<&'static str> {
+        self.reason.map(|reason| reason.text().1)
+    }
 }
 
 #[derive(Default)]
@@ -403,7 +539,7 @@ fn parse(data: &str) -> io::Result<Snapshot> {
             labels.insert(id, stage_labels);
             continue;
         }
-        if let ["component", id, stage, phase, outcome, millis] = fields.as_slice() {
+        if let ["component", id, stage, phase, outcome, millis, rest @ ..] = fields.as_slice() {
             let id = id.parse::<u64>().map_err(io::Error::other)?;
             let stage = stage.parse::<usize>().map_err(io::Error::other)?;
             let millis = millis.parse::<u64>().map_err(io::Error::other)?;
@@ -417,6 +553,20 @@ fn parse(data: &str) -> io::Result<Snapshot> {
                 "rejected" => "rejected",
                 "skipped" if phase == FlowPhase::Decision => "skipped",
                 _ => return Err(io::Error::other("invalid preview component result")),
+            };
+            let result = match outcome {
+                "accepted" => FlowResult::Accepted,
+                "rejected" => FlowResult::Rejected,
+                _ => FlowResult::Skipped,
+            };
+            let reason = match rest {
+                [] => None,
+                [code] => Some(
+                    FlowReason::parse(code)
+                        .filter(|reason| phase == FlowPhase::Run && reason.matches(result))
+                        .ok_or_else(|| io::Error::other("invalid preview component reason"))?,
+                ),
+                _ => return Err(io::Error::other("invalid preview component reason")),
             };
             let plan = plans
                 .get(&id)
@@ -451,6 +601,10 @@ fn parse(data: &str) -> io::Result<Snapshot> {
                 (FlowKind::Conditional, FlowPhase::Decision) => "conditional decision",
                 (FlowKind::Conditional, FlowPhase::Run) => "conditional check",
             };
+            // The login component is not a policy or extension check.
+            if reason.is_some() && plan[stage - 1] == FlowKind::Login {
+                return Err(io::Error::other("invalid preview component reason"));
+            }
             events.push(Event {
                 operation: id,
                 journey: None,
@@ -458,6 +612,7 @@ fn parse(data: &str) -> io::Result<Snapshot> {
                 step,
                 outcome,
                 millis,
+                reason,
             });
             continue;
         }
@@ -550,6 +705,7 @@ fn parse(data: &str) -> io::Result<Snapshot> {
             step,
             outcome,
             millis,
+            reason: None,
         });
     }
     Ok(Snapshot {
@@ -570,9 +726,13 @@ fn render(events: &[Event]) -> String {
             event.step.to_string()
         };
         output.push_str(&format!(
-            "operation {}: {label} — {} ({} ms)\n",
+            "operation {}: {label} — {} ({} ms)",
             event.operation, event.outcome, event.millis
         ));
+        if let Some(reason) = event.reason_text() {
+            output.push_str(&format!(" — {reason}"));
+        }
+        output.push('\n');
     }
     let links: std::collections::BTreeSet<_> = events
         .iter()
@@ -653,14 +813,22 @@ fn flow_node(
         .collect();
     if let Some((index, last)) = matches.last() {
         // Only static labels and validated enum-like events are interpolated.
-        write!(html, "<details class=\"flow-node {}\" data-node=\"{key}\" data-observed=\"true\" data-event=\"{index}\"><summary><span class=\"node-indicator\" aria-hidden=\"true\"></span><span class=\"node-title\">{name}</span><span class=\"node-state\">{}</span></summary><ul class=\"node-evidence\">", last.outcome, last.outcome).expect("write to string");
+        write!(html, "<details class=\"flow-node {}\" data-node=\"{key}\" data-observed=\"true\" data-event=\"{index}\"><summary><span class=\"node-indicator\" aria-hidden=\"true\"></span><span class=\"node-title\">{name}</span><span class=\"node-state\">{}</span>", last.outcome, last.outcome).expect("write to string");
+        if let Some(reason) = last.reason_text() {
+            write!(html, "<span class=\"node-reason\">{reason}</span>").expect("write to string");
+        }
+        html.push_str("</summary><ul class=\"node-evidence\">");
         for (index, event) in matches {
             write!(
                 html,
-                "<li>Event {index} · operation {} · {} · {} ms</li>",
+                "<li>Event {index} · operation {} · {} · {} ms",
                 event.operation, event.outcome, event.millis
             )
             .expect("write to string");
+            if let Some(reason) = event.reason_text() {
+                write!(html, " · {reason}").expect("write to string");
+            }
+            html.push_str("</li>");
         }
         html.push_str("</ul></details>");
     } else {
@@ -1054,8 +1222,8 @@ fn render_ui_mode(events: &Snapshot, checked: Option<Duration>) -> String {
         write!(html, "<section class=\"operation\" aria-label=\"{label}\"><header><h3>{label}</h3><span>{count} {noun}{status}</span></header><ol>").expect("write to string");
         for (index, event) in entries {
             // All interpolated values are numbers or closed-schema static labels.
-            write!(html, "<li><details><summary><span class=\"dot {}\" aria-hidden=\"true\"></span><span class=\"step\">{}</span><span class=\"outcome {}\">{}</span><span class=\"duration\">{} ms</span></summary><dl><div><dt>Recorded event</dt><dd>{index}</dd></div><div><dt>Operation</dt><dd>{}</dd></div><div><dt>Outcome</dt><dd>{}</dd></div><div><dt>Elapsed</dt><dd>{} ms</dd></div></dl></details></li>",
-                event.outcome, if let Some((stage, _)) = event.component { format!("Component {stage}: {}", events.labels.get(&event.operation).and_then(|labels| labels.get(stage - 1)).and_then(Option::as_deref).unwrap_or(event.step)) } else { event.step.to_string() }, event.outcome, event.outcome, event.millis, event.operation, event.outcome, event.millis).expect("write to string");
+            write!(html, "<li><details><summary><span class=\"dot {}\" aria-hidden=\"true\"></span><span class=\"step\">{}</span><span class=\"outcome {}\">{}</span><span class=\"duration\">{} ms</span></summary><dl><div><dt>Recorded event</dt><dd>{index}</dd></div><div><dt>Operation</dt><dd>{}</dd></div><div><dt>Outcome</dt><dd>{}</dd></div><div><dt>Elapsed</dt><dd>{} ms</dd></div>{}</dl></details></li>",
+                event.outcome, if let Some((stage, _)) = event.component { format!("Component {stage}: {}", events.labels.get(&event.operation).and_then(|labels| labels.get(stage - 1)).and_then(Option::as_deref).unwrap_or(event.step)) } else { event.step.to_string() }, event.outcome, event.outcome, event.millis, event.operation, event.outcome, event.millis, event.reason_text().map(|reason| format!("<div><dt>Reason</dt><dd>{reason}</dd></div>")).unwrap_or_default()).expect("write to string");
         }
         html.push_str("</ol></section>");
     }
@@ -1346,6 +1514,40 @@ mod tests {
             "flow 1 login conditional\ncomponent 1 1 run accepted 0\n1 authentication accepted 0\n",
         ] {
             assert!(parse(malformed).is_err());
+        }
+    }
+
+    #[test]
+    fn component_reasons_are_closed_codes_consistent_with_results() {
+        let plan = "flow 1 login required conditional\ncomponent 1 1 run accepted 0\n";
+        assert!(
+            parse(&format!(
+                "{plan}component 1 2 run accepted 1 policy_permit\n"
+            ))
+            .is_ok()
+        );
+        assert!(
+            parse(&format!(
+                "{plan}component 1 2 run rejected 1 extension_cancelled\n"
+            ))
+            .is_ok()
+        );
+        for malformed in [
+            "component 1 2 run accepted 1 SECRET\n",
+            "component 1 2 run accepted 1 policy_missing_role\n",
+            "component 1 2 run rejected 1 policy_permit\n",
+            "component 1 2 run accepted 1 policy_permit extra\n",
+            "component 1 2 run accepted 1\ncomponent 1 3 decision accepted 0 policy_permit\n",
+        ] {
+            assert!(parse(&format!("{plan}{malformed}")).is_err(), "{malformed}");
+        }
+        assert!(parse("flow 1 login\ncomponent 1 1 run accepted 0 policy_permit\n").is_err());
+        for reason in FlowReason::ALL {
+            let slot = ReasonSlot::default();
+            assert_eq!(slot.get(), None);
+            slot.set(reason);
+            assert_eq!(slot.get(), Some(reason));
+            assert_eq!(FlowReason::parse(reason.text().0), Some(reason));
         }
     }
 

@@ -1,6 +1,6 @@
 //! Loopback-only synthetic browser transport. Never deploy publicly.
 use super::{
-    AuthorizeOutcome, AuthorizeRequest, Host, PreviewOutcome, PreviewStep, PreviewTrace, Shared,
+    AuthorizationQuery, CODE_TTL, Host, PreviewOutcome, PreviewStep, PreviewTrace, Shared,
     SyntheticAuthentication, observe,
     resumable::{MockExternal, PendingGrant, Progress},
 };
@@ -149,9 +149,9 @@ fn waiting(csrf: &str, first: bool) -> Response {
 pub(super) async fn begin<A: SyntheticAuthentication>(
     host: &mut Host<A>,
     headers: &HeaderMap,
-    request: AuthorizeRequest,
+    request: AuthorizationQuery,
 ) -> Response {
-    if !own_host(headers, &host.config.issuer)
+    if !own_host(headers, &host.issuer)
         || !exact_header(
             headers,
             header::HeaderName::from_static("sec-fetch-site"),
@@ -227,7 +227,7 @@ pub(super) async fn resume<A: SyntheticAuthentication>(
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
     let mut host = host.lock().await;
-    if !host.resumable || !own_origin(&headers, &host.config.issuer) {
+    if !host.resumable || !own_origin(&headers, &host.issuer) {
         return private(StatusCode::FORBIDDEN.into_response());
     }
     let Some(id) = session(&headers) else {
@@ -281,8 +281,7 @@ pub(super) async fn resume<A: SyntheticAuthentication>(
     }
     let ticket = entry.grant.ticket();
     let Host {
-        config,
-        store,
+        engine,
         trace,
         correlation,
         ..
@@ -290,7 +289,7 @@ pub(super) async fn resume<A: SyntheticAuthentication>(
     match observe(
         trace.clone(),
         entry.operation,
-        entry.grant.resume(&ticket, config, store.as_mut()),
+        entry.grant.resume(&ticket, engine),
     )
     .await
     {
@@ -303,13 +302,9 @@ pub(super) async fn resume<A: SyntheticAuthentication>(
             host.pending.insert(id, entry);
             response
         }
-        Ok(Progress::Engine(AuthorizeOutcome::Redirect(url))) => {
+        Ok(Progress::Redirect(url)) => {
             if entry.operation != 0 {
-                correlation.issued(
-                    &url,
-                    entry.operation,
-                    Duration::from_secs(config.authorization_code_ttl_secs.max(0) as u64),
-                );
+                correlation.issued(&url, entry.operation, CODE_TTL);
             }
             terminal(Redirect::to(&url).into_response())
         }

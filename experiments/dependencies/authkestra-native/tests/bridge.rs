@@ -21,9 +21,9 @@ use std::{
     },
     time::Duration,
 };
-use support::{
-    CLIENT, DemoGrantEnrichment, app_on, authorize, engine_at, engine_at_with_provider, router,
-};
+mod legacy_engine;
+use legacy_engine::{authorize, engine_at, engine_at_with_provider};
+use support::{CLIENT, DemoGrantEnrichment, app_on, guarded_engine_at, router};
 use url::Url;
 
 const ISSUER: &str = "http://127.0.0.1:8081";
@@ -357,6 +357,8 @@ async fn enrichment_failures_never_return_tokens() {
         );
     }
 }
+
+mod http;
 
 mod browser {
     use super::*;

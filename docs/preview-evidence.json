@@ -115,5 +115,58 @@
       "expired_checkpoint_never_invokes_provider"
     ],
     "limits": "Mock provider and in-memory state only."
+  },
+  {
+    "id": "PREVIEW-09",
+    "title": "Code-defined native role and attribute policy",
+    "requirements": [
+      "FOR-08-001",
+      "FOR-08-002",
+      "FOR-08-003",
+      "FOR-08-005"
+    ],
+    "suite": "policy_contract",
+    "tests": [
+      "role_and_required_attribute_must_both_match",
+      "context_isolation_precedes_provider_invocation",
+      "empty_inapplicable_and_failed_policies_deny_with_safe_reasons",
+      "invalid_duplicate_and_excess_facts_are_rejected",
+      "reusable_required_policy_blocks_denied_flow_before_identity_returns"
+    ],
+    "limits": "Local synthetic required flow check and redacted decision enums; no production authorization, external adapter or resource enforcement."
+  },
+  {
+    "id": "PREVIEW-10",
+    "title": "Bounded typed synthetic extensions with least privilege",
+    "requirements": [
+      "FOR-09-001",
+      "FOR-09-003",
+      "FOR-09-004"
+    ],
+    "suite": "extension_contract",
+    "tests": [
+      "unauthorized_capability_is_latched_and_invocation_local",
+      "preexisting_stop_never_invokes_extension",
+      "stop_observed_during_poll_overrides_success",
+      "cancelled_pending_extension_is_dropped",
+      "required_extension_failure_stops_identity_return",
+      "invalid_budget_is_rejected"
+    ],
+    "limits": "Trusted cooperative Rust extensions only; caller supplies timer/cancellation wake-up. No native sandbox, detached work or external side-effect rollback."
+  },
+  {
+    "id": "PREVIEW-11",
+    "title": "Redacted policy and extension explanations in the Inspector",
+    "requirements": [
+      "FOR-20-003",
+      "FOR-20-004"
+    ],
+    "suite": "inspector_reasons",
+    "tests": [
+      "policy_permit_and_deny_are_explained_without_input_values",
+      "extension_outcomes_are_explained_in_the_flow",
+      "explanation_never_contradicts_the_enforced_result_or_leaks_between_stages"
+    ],
+    "limits": "Built-in checks inside an observed local flow only; fixed codes, no claim-content explanations, production telemetry or access control beyond private files."
   }
 ]

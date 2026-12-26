@@ -1,9 +1,11 @@
 # Source-checkout CLI experiment
 
-Part of #7 and #12. This is a local synthetic application, not an OIDC
-provider, an HTTP server, or a released CLI. No production identities or
-credentials. The SDK and generated project use a local source dependency until
-a reviewed release exists; do not copy this path into production manifests.
+Part of #7 and #12. The default starter is a synthetic application without an
+HTTP server. The opt-in local OIDC starter below uses the guarded Forma adapter
+to serve a synthetic loopback OIDC flow. Neither is a released CLI or approved
+for real identities or production credentials. The SDK and generated project
+use a local source dependency until a reviewed release exists; do not copy this
+path into production manifests.
 
 With the repository's pinned toolchain already installed, from the checkout:
 
@@ -34,15 +36,17 @@ CI smoke test starts in a fresh temporary directory, installs the CLI, scaffolds
 from the current source, runs the app, tests it and inspects it. It reports elapsed
 time and enforces a 300-second budget for **synthetic source preview only**, with
 the toolchain already installed. No claim about time to first verified OIDC login.
-A general project registry, released dependency, real OIDC adapter, HTTP server,
-hot reload, persisted trace, and clean-machine OIDC timing remain gated.
+The opt-in OIDC starter has its own integration checks. A released dependency,
+general project registry, production runtime, hot reload and complete clean-machine
+onboarding remain gated.
 
 ## Experimental local OIDC quickstart
 
 With Linux x86_64, Git, the pinned Rust toolchain (rustup), Linux build-essential
-tools and a browser installed, install the CLI from a trusted source checkout
-as above. This is the explicitly opted-in experimental OIDC bridge, not the
-default synthetic CLI or an approved production engine. The CLI contains the
+tools, the OpenSSL command-line tool and a browser installed, install the CLI
+from a trusted source checkout as above. This is the explicitly opted-in local
+OIDC starter served through Forma's private adapter, not the default synthetic
+CLI or an approved production engine. The CLI contains the
 local checkout path and does not download a release.
 
 ```sh
@@ -61,6 +65,29 @@ generated app and checks required generated files. Doctor checks executable
 presence and installed Rust toolchain, not compiler/linker functionality,
 registry access, dependency policy or release readiness. It never runs Cargo or
 installs prerequisites; missing checks exit nonzero with actionable next steps.
+
+### Measure the cold onboarding path
+
+CI runs the same starter with a temporary install prefix, fresh Cargo home
+(registry and Git caches), and separate empty CLI and app build targets:
+
+```sh
+# CI-only prerequisites: Python 3.11+, Chrome/Chromium, cargo-deny 0.20.2.
+python3 scripts/smoke_experimental_oidc.py --clean-install
+```
+
+The measured path starts at the documented `cargo install --locked --path
+crates/forma` command, then uses the installed executable for
+`forma new ... --experimental-oidc` and `forma dev`. No app prebuild or cached
+CLI can satisfy the cold gate. It times the CLI install, scaffold, generated
+dependency preflight/audit, cold app startup (including compilation), and
+independently verified first browser login. The 300-second budget is
+conservative: it includes CI-only preflight and wire probes as well as network
+fetches, and excludes the checkout, prerequisite installation and later
+regression tests. The audit still runs before the app. A failed or timed-out
+login fails CI; a successful CI timing is not a human first-use test or a
+complete fresh-machine installation. Record platform and revision with the
+measurement. Final tagged-build evidence and owner approval remain release gates.
 
 ## Experimental OIDC visual Inspector
 
@@ -133,6 +160,19 @@ the watcher; the displayed last-check time then stops advancing. Remove the
 watch file when no longer needed. Invalid traces stop the watcher and withdraw
 its view; no malformed content is rendered. `--no-open` also works with watch.
 The default synthetic starter and production engine selection are unchanged.
+
+Stages that run the built-in policy or extension checks also show a fixed,
+redacted explanation such as `policy permit`, `policy deny: missing role` or
+`extension failed: deadline exceeded`. Input names and values are never
+recorded. A composite check shows the last built-in explanation that agrees
+with its enforced result. The generated app has a `Sign-in policy` stage:
+set `ACCOUNT_ACTIVE` to false, restart and sign in to see
+`policy deny: attribute mismatch` with no token issued.
+
+`forma test` in the generated app runs serverless regressions for the sign-in
+policy (allow and deny), unknown clients, unregistered redirects, protected
+protocol claims and claim separation. Protocol checks such as PKCE, replay and
+token signatures belong to Forma's own CI, not to the generated project.
 
 The generated app includes a required synthetic subject check and a conditional
 additional synthetic check. Edit REQUIRE_ADDITIONAL_CHECK from false to true

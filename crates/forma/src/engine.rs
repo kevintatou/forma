@@ -2,14 +2,15 @@
 //!
 //! The contract is deliberately the narrowest set an application needs for the
 //! local authorization-code slice: an authorization code, S256 PKCE and an
-//! optional ID token. It is not a generic OAuth/OIDC abstraction. Anything an
+//! optional ID token, explicit profile scope and public OIDC metadata. It is not a
+//! generic OAuth/OIDC abstraction. Anything an
 //! engine does not advertise is unsupported and [`GuardedEngine`] refuses it
 //! before the engine is called, so adapters cannot silently degrade.
 //!
 //! No engine-native type appears here. Adapters live in separate crates.
 
-use crate::{ClientId, SyntheticIdentity};
-use std::{error::Error, fmt, future::Future};
+use crate::{ClientId, LocalScope, SyntheticIdentity};
+use std::{error::Error, fmt, future::Future, num::NonZeroU64};
 
 /// A protocol feature an engine may or may not provide.
 #[non_exhaustive]
@@ -23,6 +24,8 @@ pub enum Capability {
     IdToken,
     /// Explicit OIDC `profile` scope in addition to `openid`.
     OidcProfile,
+    /// Local OIDC issuer, endpoint locations and public signing key.
+    OidcMetadata,
 }
 
 impl fmt::Display for Capability {
@@ -32,6 +35,7 @@ impl fmt::Display for Capability {
             Self::PkceS256 => "PKCE S256",
             Self::IdToken => "ID token",
             Self::OidcProfile => "OIDC profile scope",
+            Self::OidcMetadata => "OIDC metadata",
         })
     }
 }
@@ -307,11 +311,71 @@ impl CodeExchange {
     }
 }
 
+/// A public RS256 verification key from the active signing provider.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Rs256PublicKey {
+    pub kid: String,
+    /// Unpadded base64url RSA modulus.
+    pub modulus: String,
+    /// Unpadded base64url RSA public exponent.
+    pub exponent: String,
+}
+
+/// Public metadata for the narrow local OIDC preview. No engine-native types,
+/// private key material, credentials or unsupported endpoint URLs are exposed.
+/// A transport must mount the advertised endpoints before serving discovery.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OidcMetadata {
+    pub issuer: String,
+    pub authorization_endpoint: String,
+    pub token_endpoint: String,
+    pub jwks_uri: String,
+    pub scopes_supported: Vec<LocalScope>,
+    pub signing_key: Rs256PublicKey,
+}
+
+/// Engine-returned metadata for the local bearer-token response.
+/// Never infer granted scopes or token lifetime from the client's request.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BearerTokenMetadata {
+    expires_in: NonZeroU64,
+    granted_scopes: Vec<LocalScope>,
+}
+
+impl BearerTokenMetadata {
+    pub fn new(
+        expires_in: NonZeroU64,
+        granted_scopes: Vec<LocalScope>,
+    ) -> Result<Self, EngineError> {
+        if granted_scopes.is_empty()
+            || granted_scopes
+                .iter()
+                .enumerate()
+                .any(|(i, scope)| granted_scopes[..i].contains(scope))
+        {
+            return Err(EngineError::Failed);
+        }
+        Ok(Self {
+            expires_in,
+            granted_scopes,
+        })
+    }
+
+    pub fn expires_in(&self) -> NonZeroU64 {
+        self.expires_in
+    }
+
+    pub fn granted_scopes(&self) -> &[LocalScope] {
+        &self.granted_scopes
+    }
+}
+
 /// Tokens returned by a successful exchange. Never printed.
 #[derive(Clone, Eq, PartialEq)]
 pub struct IssuedTokens {
     access_token: String,
     id_token: Option<String>,
+    bearer_metadata: Option<BearerTokenMetadata>,
 }
 
 impl IssuedTokens {
@@ -319,7 +383,20 @@ impl IssuedTokens {
         Self {
             access_token: access_token.into(),
             id_token,
+            bearer_metadata: None,
         }
+    }
+
+    /// Add verified response metadata supplied by the adapter. Engines that
+    /// do not expose it must leave it absent rather than invent values.
+    #[must_use]
+    pub fn with_bearer_metadata(mut self, metadata: BearerTokenMetadata) -> Self {
+        self.bearer_metadata = Some(metadata);
+        self
+    }
+
+    pub fn bearer_metadata(&self) -> Option<&BearerTokenMetadata> {
+        self.bearer_metadata.as_ref()
     }
 
     pub fn access_token(&self) -> &str {
@@ -347,6 +424,11 @@ impl fmt::Debug for IssuedTokens {
 pub trait ProtocolEngine: Send + Sync {
     /// Capabilities this adapter really provides. Omit anything unproven.
     fn capabilities(&self) -> &[Capability];
+
+    /// Public OIDC metadata; unsupported by default.
+    fn oidc_metadata(&self) -> Result<OidcMetadata, EngineError> {
+        Err(EngineError::Unsupported(Capability::OidcMetadata))
+    }
 
     fn authorize(
         &self,
@@ -379,6 +461,14 @@ impl<E: ProtocolEngine> GuardedEngine<E> {
         } else {
             Err(EngineError::Unsupported(capability))
         }
+    }
+
+    pub fn oidc_metadata(&self) -> Result<OidcMetadata, EngineError> {
+        self.require(Capability::OidcMetadata)?;
+        self.require(Capability::AuthorizationCode)?;
+        self.require(Capability::PkceS256)?;
+        self.require(Capability::IdToken)?;
+        self.engine.oidc_metadata()
     }
 
     pub async fn authorize(

@@ -20,8 +20,16 @@ and ID display_tier, only with granted profile scope, no protected names,
 and a 500 ms deadline. Failed enrichment refuses issuance and consumes the
 grant. It does not enable optional providers or a general claim policy.
 
-Not provided here: HTTP endpoints, discovery, JWKS or expiry tests. The
-generated app still gets those from the isolated
-`experiments/dependencies/authkestra-native` bridge.
+The adapter now supplies typed local OIDC metadata and actual bearer-response
+scope/lifetime through the Forma contract. Its wire helpers serialize discovery,
+a public-only RS256 JWKS and token responses without native engine objects.
+Tests independently verify tokens using the published key and metadata and
+refuse noncanonical issuer origins and unsupported response metadata.
+
+The isolated `experiments/dependencies/authkestra-native` HTTP host now
+delegates request translation, discovery, JWKS and issuance to this adapter
+rather than the engine's native handlers. Its developer entry point and local
+browser fixture remain unchanged. The generated-project browser smoke must
+pass before claiming release-path verification.
 
 Tests need `openssl` for a throwaway key: `cargo test --locked -p forma-authkestra`.

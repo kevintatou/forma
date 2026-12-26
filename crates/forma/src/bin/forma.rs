@@ -282,6 +282,11 @@ fn doctor(experimental: bool) -> Result<()> {
             "Make on PATH",
             "Install the Linux build-essential tools.",
         );
+        check(
+            executable_on_path("openssl"),
+            "OpenSSL on PATH",
+            "Install the OpenSSL command-line tool for local test signing keys.",
+        );
         if ![
             "google-chrome",
             "google-chrome-stable",

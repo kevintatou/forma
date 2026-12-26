@@ -5,17 +5,24 @@
 
 mod claims;
 mod engine;
+mod extension;
 mod flow;
 mod journey;
 mod local;
+mod policy;
 
 pub use claims::{
     ClaimTarget, ClaimValue, SyntheticClaimEnrichment, SyntheticClaimPipeline, SyntheticClaims,
     SyntheticEnrichedIdentity, SyntheticGrantContext, SyntheticGrantEnrichment,
 };
 pub use engine::{
-    AuthorizationCode, AuthorizationRequest, Capability, CodeExchange, EngineError, GuardedEngine,
-    IssuedTokens, Nonce, PkceChallenge, PkceVerifier, ProtocolEngine,
+    AuthorizationCode, AuthorizationRequest, BearerTokenMetadata, Capability, CodeExchange,
+    EngineError, GuardedEngine, IssuedTokens, Nonce, OidcMetadata, PkceChallenge, PkceVerifier,
+    ProtocolEngine, Rs256PublicKey,
+};
+pub use extension::{
+    ExtensionBudget, ExtensionCapabilities, ExtensionError, ExtensionStop, SyntheticExtension,
+    SyntheticExtensionCheck, SyntheticExtensionContext, execute_synthetic_extension,
 };
 pub use flow::{SyntheticCheck, SyntheticFlow};
 pub use journey::{
@@ -26,6 +33,12 @@ pub use journey::{
 pub use local::{
     ClientId, LocalApplication, LocalClient, LocalError, LocalScope, LoopbackRedirect,
     SyntheticAuthentication, SyntheticContext, SyntheticIdentity,
+};
+
+pub use policy::{
+    NativePolicy, PolicyAction, PolicyDecision, PolicyDenial, PolicyError, PolicyValue,
+    SyntheticPolicyCheck, SyntheticPolicyContext, SyntheticPolicyFacts, SyntheticPolicyProvider,
+    evaluate_synthetic_policy,
 };
 
 #[doc(hidden)]
