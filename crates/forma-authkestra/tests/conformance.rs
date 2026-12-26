@@ -358,6 +358,10 @@ mod enrichment {
         .await
         .unwrap();
         assert_eq!(
+            engine.oidc_metadata().unwrap().scopes_supported,
+            [LocalScope::OpenId]
+        );
+        assert_eq!(
             engine.authorize(request(CLIENT, true)).await.unwrap_err(),
             EngineError::InvalidRequest
         );
@@ -453,4 +457,138 @@ mod enrichment {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn oidc_wire_documents_describe_and_verify_the_actual_signed_tokens() {
+    use forma::{LocalScope, Nonce};
+    use forma_authkestra::wire::{discovery_document, jwks_document, token_document};
+    use jsonwebtoken::decode_header;
+    use serde_json::json;
+
+    let engine = GuardedEngine::new(raw().await);
+    let metadata = engine.oidc_metadata().unwrap();
+    let discovery = discovery_document(&metadata);
+    assert_eq!(
+        discovery,
+        json!({
+            "issuer": ISSUER,
+            "authorization_endpoint": format!("{ISSUER}/authorize"),
+            "token_endpoint": format!("{ISSUER}/token"),
+            "jwks_uri": format!("{ISSUER}/jwks.json"),
+            "scopes_supported": ["openid", "profile"],
+            "response_types_supported": ["code"],
+            "response_modes_supported": ["query"],
+            "grant_types_supported": ["authorization_code"],
+            "subject_types_supported": ["public"],
+            "id_token_signing_alg_values_supported": ["RS256"],
+            "token_endpoint_auth_methods_supported": ["none"],
+            "code_challenge_methods_supported": ["S256"]
+        })
+    );
+
+    let jwks = jwks_document(&metadata);
+    let keys = jwks["keys"].as_array().unwrap();
+    assert_eq!(keys.len(), 1);
+    let key = &keys[0];
+    assert_eq!(key["kty"], "RSA");
+    assert_eq!(key["alg"], "RS256");
+    assert_eq!(key["use"], "sig");
+    assert_eq!(key.as_object().unwrap().len(), 6);
+    let decoder =
+        DecodingKey::from_rsa_components(key["n"].as_str().unwrap(), key["e"].as_str().unwrap())
+            .unwrap();
+
+    let mut validation = Validation::new(Algorithm::RS256);
+    validation.set_issuer(&[ISSUER]);
+    validation.set_audience(&[CLIENT]);
+    validation.set_required_spec_claims(&["iss", "sub", "aud", "exp", "iat"]);
+    validation.leeway = 0;
+
+    // Explicit profile, openid only, and the existing plain OAuth path must
+    // use actual engine-returned response scopes, never the requested scope
+    // or an inferred expiry.
+    for (profile, oidc, expected_scopes) in [
+        (true, true, vec![LocalScope::OpenId, LocalScope::Profile]),
+        (false, true, vec![LocalScope::OpenId]),
+        (false, false, vec![LocalScope::Profile]),
+    ] {
+        let mut request = AuthorizationRequest::new(
+            ClientId::new(CLIENT).unwrap(),
+            REDIRECT,
+            SyntheticIdentity::new("synthetic-demo").unwrap(),
+            challenge_for(VERIFIER),
+        );
+        if oidc {
+            request = request.with_nonce(Nonce::new("wire-nonce").unwrap());
+        }
+        if profile {
+            request = request.with_profile_scope();
+        }
+        let code = engine.authorize(request).await.unwrap();
+        let tokens = engine
+            .exchange(CodeExchange::new(
+                ClientId::new(CLIENT).unwrap(),
+                REDIRECT,
+                code,
+                PkceVerifier::new(VERIFIER).unwrap(),
+            ))
+            .await
+            .unwrap();
+        let response = token_document(&tokens).unwrap();
+        assert_eq!(response["token_type"], "Bearer");
+        assert_eq!(response["expires_in"], 300);
+        assert!(response.get("refresh_token").is_none());
+        assert_eq!(
+            tokens.bearer_metadata().unwrap().granted_scopes(),
+            expected_scopes.as_slice()
+        );
+        let access = response["access_token"].as_str().unwrap();
+        assert_eq!(
+            decode_header(access).unwrap().kid.as_deref(),
+            key["kid"].as_str()
+        );
+        let claims = decode::<Value>(access, &decoder, &validation)
+            .unwrap()
+            .claims;
+        assert_eq!(
+            claims["exp"].as_u64().unwrap() - claims["iat"].as_u64().unwrap(),
+            response["expires_in"].as_u64().unwrap()
+        );
+        assert_eq!(claims["scope"], response["scope"]);
+        if oidc {
+            let id = response["id_token"].as_str().unwrap();
+            let header = decode_header(id).unwrap();
+            assert_eq!(header.alg, Algorithm::RS256);
+            assert_eq!(header.kid.as_deref(), key["kid"].as_str());
+            let claims = decode::<Value>(id, &decoder, &validation).unwrap().claims;
+            assert_eq!(claims["nonce"], "wire-nonce");
+            assert_eq!(claims["sub"], "synthetic-demo");
+        } else {
+            assert!(response.get("id_token").is_none());
+        }
+    }
+
+    assert_eq!(
+        token_document(&forma::IssuedTokens::new("opaque", None)),
+        Err(EngineError::Failed)
+    );
+}
+
+#[tokio::test]
+async fn metadata_rejects_noncanonical_or_unmounted_issuer_paths() {
+    let key = dev_key();
+    for issuer in [
+        "http://127.0.0.1:8081/",
+        "http://127.0.0.1:8081/tenant",
+        "http://127.1:8081",
+        "http://127.0.0.1:08081",
+    ] {
+        let result = AuthkestraEngine::new(issuer, &key, &[(CLIENT, REDIRECT)]).await;
+        assert_eq!(result.err(), Some(EngineError::InvalidRequest), "{issuer}");
+    }
+    assert_eq!(
+        AuthkestraEngine::new(ISSUER, &key, &[]).await.err(),
+        Some(EngineError::InvalidRequest)
+    );
 }
