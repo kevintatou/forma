@@ -386,3 +386,50 @@ mod redirect_tests {
         }
     }
 }
+
+// The public adapter keeps its fixed 60 s code lifetime. This test shortens it
+// privately so the shipped exchange path is proven to reject an expired code.
+#[cfg(test)]
+mod expiry_tests {
+    use super::*;
+    use forma::{ClientId, PkceChallenge, PkceVerifier, SyntheticIdentity};
+
+    #[tokio::test]
+    async fn expired_authorization_code_is_an_invalid_grant() {
+        const ISSUER: &str = "http://127.0.0.1:8081";
+        const REDIRECT: &str = "http://127.0.0.1:8080/callback";
+        const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        let key = std::process::Command::new("openssl")
+            .args(["genpkey", "-algorithm", "RSA", "-pkeyopt"])
+            .arg("rsa_keygen_bits:2048")
+            .output()
+            .unwrap();
+        assert!(key.status.success());
+        let mut engine = AuthkestraEngine::new(ISSUER, &key.stdout, &[("web", REDIRECT)])
+            .await
+            .unwrap();
+        assert_eq!(engine.config.authorization_code_ttl_secs, 60);
+        engine.config.authorization_code_ttl_secs = 1;
+        let client = ClientId::new("web").unwrap();
+        let code = engine
+            .authorize(AuthorizationRequest::new(
+                client.clone(),
+                REDIRECT,
+                SyntheticIdentity::new("synthetic-demo").unwrap(),
+                PkceChallenge::s256(CHALLENGE).unwrap(),
+            ))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let result = engine
+            .exchange(CodeExchange::new(
+                client,
+                REDIRECT,
+                code,
+                PkceVerifier::new(VERIFIER).unwrap(),
+            ))
+            .await;
+        assert_eq!(result.err(), Some(EngineError::InvalidGrant));
+    }
+}

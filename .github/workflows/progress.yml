@@ -16,6 +16,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p 'test_progress.py' -v
           python3 -m unittest discover -s tests -p 'test_preview_evidence.py' -v
+          python3 -m unittest discover -s tests -p 'test_no_committed_secrets.py' -v
       - name: Validate requirement IDs and summarize evidence
         run: |
           python3 scripts/progress.py > progress.md
