@@ -8,6 +8,7 @@ mod engine;
 mod flow;
 mod journey;
 mod local;
+mod policy;
 
 pub use claims::{
     ClaimTarget, ClaimValue, SyntheticClaimEnrichment, SyntheticClaimPipeline, SyntheticClaims,
@@ -27,6 +28,12 @@ pub use journey::{
 pub use local::{
     ClientId, LocalApplication, LocalClient, LocalError, LocalScope, LoopbackRedirect,
     SyntheticAuthentication, SyntheticContext, SyntheticIdentity,
+};
+
+pub use policy::{
+    NativePolicy, PolicyAction, PolicyDecision, PolicyDenial, PolicyError, PolicyValue,
+    SyntheticPolicyCheck, SyntheticPolicyContext, SyntheticPolicyFacts, SyntheticPolicyProvider,
+    evaluate_synthetic_policy,
 };
 
 #[doc(hidden)]

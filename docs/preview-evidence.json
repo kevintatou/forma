@@ -115,5 +115,24 @@
       "expired_checkpoint_never_invokes_provider"
     ],
     "limits": "Mock provider and in-memory state only."
+  },
+  {
+    "id": "PREVIEW-09",
+    "title": "Code-defined native role and attribute policy",
+    "requirements": [
+      "FOR-08-001",
+      "FOR-08-002",
+      "FOR-08-003",
+      "FOR-08-005"
+    ],
+    "suite": "policy_contract",
+    "tests": [
+      "role_and_required_attribute_must_both_match",
+      "context_isolation_precedes_provider_invocation",
+      "empty_inapplicable_and_failed_policies_deny_with_safe_reasons",
+      "invalid_duplicate_and_excess_facts_are_rejected",
+      "reusable_required_policy_blocks_denied_flow_before_identity_returns"
+    ],
+    "limits": "Local synthetic required flow check and redacted decision enums; no production authorization, external adapter, resource enforcement or detailed Inspector reasons."
   }
 ]
