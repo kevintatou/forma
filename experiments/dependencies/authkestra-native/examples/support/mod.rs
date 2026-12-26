@@ -287,8 +287,24 @@ async fn authorization<A: SyntheticAuthentication>(
             }
             Redirect::to(&url).into_response()
         }
-        Err(_) => StatusCode::BAD_REQUEST.into_response(),
+        Err(_) => denied_page(),
     }
+}
+
+// Fixed text only: the reason stays in the redacted local Inspector.
+fn denied_page() -> Response {
+    let mut res = (
+        StatusCode::BAD_REQUEST,
+        Html(
+            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Forma sign-in not completed</title>\
+             <h1>Sign-in not completed</h1><p>No authorization code was issued. In your project directory, run \
+             <code>forma inspect</code> to see which step stopped.</p><p><a href=\"/\">Start again</a></p>",
+        ),
+    )
+        .into_response();
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    res
 }
 
 fn token_response(result: Result<serde_json::Value, EngineError>) -> Response {
