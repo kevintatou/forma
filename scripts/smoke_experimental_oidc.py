@@ -90,6 +90,58 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                 if not url:
                     raise RuntimeError("No loopback startup URL")
                 startup = time.monotonic() - start
+                # Exercise malformed wire envelopes through the actual generated app,
+                # in both direct and mock-external modes, before any authentication.
+                files = sorted((project / ".forma-preview").glob("run-*.events"))
+                if not files:
+                    raise RuntimeError("Missing current Inspector trace")
+                current_trace = files[-1]
+                before = current_trace.read_bytes()
+                client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                valid = {
+                    "client_id": "native-demo",
+                    "redirect_uri": url + "callback",
+                    "response_type": "code",
+                    "scope": "openid profile",
+                    "state": "wire-state",
+                    "nonce": "wire-nonce",
+                    "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                    "code_challenge_method": "S256",
+                }
+                encoded = urllib.parse.urlencode(valid)
+                for query in (
+                    urllib.parse.urlencode({k: v for k, v in valid.items() if k != "nonce"}),
+                    urllib.parse.urlencode({**valid, "scope": "openid admin"}),
+                    encoded + "&%73tate=duplicate",
+                    urllib.parse.urlencode({**valid, "redirect_uri": url + "wrong"}),
+                    urllib.parse.urlencode({**valid, "code_challenge_method": "plain"}),
+                ):
+                    request = urllib.request.Request(
+                        url + "authorize?" + query, headers={"Sec-Fetch-Site": "same-origin"}
+                    )
+                    try:
+                        with client.open(request, timeout=10):
+                            raise RuntimeError("Invalid authorization unexpectedly accepted")
+                    except urllib.error.HTTPError as error:
+                        if error.code != 400 or error.headers.get("Location") or error.headers.get("Set-Cookie"):
+                            raise RuntimeError("Invalid authorization redirected or started a journey") from error
+                malformed = urllib.parse.urlencode({
+                    "grant_type": "authorization_code",
+                    "client_id": "native-demo",
+                    "redirect_uri": url + "callback",
+                    "code": "invalid-code",
+                    "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+                    "scope": "openid",
+                }).encode()
+                try:
+                    with client.open(urllib.request.Request(url + "token", data=malformed), timeout=10):
+                        raise RuntimeError("Invalid token envelope unexpectedly accepted")
+                except urllib.error.HTTPError as error:
+                    if (error.code != 400 or error.headers.get("Cache-Control") != "no-store"
+                            or json.load(error).get("error") != "invalid_request"):
+                        raise RuntimeError("Invalid token envelope did not fail closed") from error
+                if before != current_trace.read_bytes():
+                    raise RuntimeError("Malformed wire request created attributable trace events")
                 if resumed:
                     # Keep one browser tab open while the real runtime writes events.
                     # DevTools is test-only, on an ephemeral loopback port.

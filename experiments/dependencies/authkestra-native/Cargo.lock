@@ -710,6 +710,18 @@ name = "forma"
 version = "0.1.0"
 
 [[package]]
+name = "forma-authkestra"
+version = "0.1.0"
+dependencies = [
+ "authkestra-engine",
+ "authkestra-op",
+ "forma",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "forma-native-authkestra-bridge"
 version = "0.0.0"
 dependencies = [
@@ -717,6 +729,7 @@ dependencies = [
  "authkestra-op",
  "axum",
  "forma",
+ "forma-authkestra",
  "jsonwebtoken",
  "serde_json",
  "sha2 0.11.3",
