@@ -9,8 +9,8 @@ use axum::{
 use forma::{
     ClaimTarget, ClaimValue, ClientId, EngineError, GuardedEngine, LocalApplication, LocalClient,
     LocalError, LocalScope, LoopbackRedirect, SyntheticAuthentication, SyntheticCheck,
-    SyntheticClaims, SyntheticContext, SyntheticFlow, SyntheticGrantContext, SyntheticGrantEnrichment,
-    SyntheticIdentity,
+    SyntheticClaims, SyntheticContext, SyntheticFlow, SyntheticGrantContext,
+    SyntheticGrantEnrichment, SyntheticIdentity,
 };
 use forma_authkestra::{
     AuthkestraEngine,
@@ -300,7 +300,11 @@ fn token_response(result: Result<serde_json::Value, EngineError>) -> Response {
             } else {
                 "invalid_grant"
             };
-            (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": code}))).into_response()
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": code})),
+            )
+                .into_response()
         }
     };
     res.headers_mut()
