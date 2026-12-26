@@ -1,4 +1,6 @@
-use forma::{ClientId, EngineError, GuardedEngine, LocalClient, LoopbackRedirect, SyntheticIdentity};
+use forma::{
+    ClientId, EngineError, GuardedEngine, LocalClient, LoopbackRedirect, SyntheticIdentity,
+};
 use forma_authkestra::{
     AuthkestraEngine,
     wire::{
