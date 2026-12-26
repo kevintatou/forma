@@ -38,6 +38,11 @@ fn is_local(value: &str) -> bool {
     let Ok(url) = Url::parse(value) else {
         return false;
     };
+    // Reject parser-normalized aliases before registration. A bare origin
+    // serializes with a trailing slash; preserve that issuer spelling too.
+    if url.as_str() != value && url.origin().ascii_serialization() != value {
+        return false;
+    }
     let loopback = match url.host() {
         Some(Host::Ipv4(ip)) => ip.is_loopback(),
         Some(Host::Ipv6(ip)) => ip.is_loopback(),
@@ -342,5 +347,25 @@ impl ProtocolEngine for AuthkestraEngine {
         let metadata = BearerTokenMetadata::new(expires_in, granted_scopes)?;
         Ok(IssuedTokens::new(response.access_token, response.id_token)
             .with_bearer_metadata(metadata))
+    }
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    use super::is_local;
+
+    #[test]
+    fn loopback_registration_rejects_normalized_aliases() {
+        assert!(is_local("http://127.0.0.1:8080"));
+        assert!(is_local("http://[::1]:8080/callback"));
+        for alias in [
+            "http://127.1:8080/callback",
+            "http://2130706433:8080/callback",
+            "http://127.0.0.1:8080/a/../callback",
+            "http://127.0.0.1:8080/call\nback",
+            "http://@127.0.0.1:8080/callback",
+        ] {
+            assert!(!is_local(alias));
+        }
     }
 }
