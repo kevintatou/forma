@@ -563,6 +563,18 @@ async fn oidc_wire_documents_describe_and_verify_the_actual_signed_tokens() {
             assert_eq!(header.kid.as_deref(), key["kid"].as_str());
             let claims = decode::<Value>(id, &decoder, &validation).unwrap().claims;
             assert_eq!(claims["nonce"], "wire-nonce");
+            let mut wrong_audience = validation.clone();
+            wrong_audience.set_audience(&[OTHER_CLIENT]);
+            assert!(decode::<Value>(id, &decoder, &wrong_audience).is_err());
+            let mut wrong_issuer = validation.clone();
+            wrong_issuer.set_issuer(&["http://127.0.0.1:8082"]);
+            assert!(decode::<Value>(id, &decoder, &wrong_issuer).is_err());
+
+            // Change only the signature, keeping the claims and header intact.
+            let (signed, signature) = id.rsplit_once('.').unwrap();
+            let first = if signature.starts_with('A') { 'B' } else { 'A' };
+            let altered = format!("{signed}.{first}{}", &signature[1..]);
+            assert!(decode::<Value>(&altered, &decoder, &validation).is_err());
             assert_eq!(claims["sub"], "synthetic-demo");
         } else {
             assert!(response.get("id_token").is_none());
