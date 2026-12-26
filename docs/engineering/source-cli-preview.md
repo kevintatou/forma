@@ -169,6 +169,11 @@ with its enforced result. The generated app has a `Sign-in policy` stage:
 set `ACCOUNT_ACTIVE` to false, restart and sign in to see
 `policy deny: attribute mismatch` with no token issued.
 
+`forma test` in the generated app runs serverless regressions for the sign-in
+policy (allow and deny), unknown clients, unregistered redirects, protected
+protocol claims and claim separation. Protocol checks such as PKCE, replay and
+token signatures belong to Forma's own CI, not to the generated project.
+
 The generated app includes a required synthetic subject check and a conditional
 additional synthetic check. Edit REQUIRE_ADDITIONAL_CHECK from false to true
 and restart to see the not-required branch change to executed. This is a
