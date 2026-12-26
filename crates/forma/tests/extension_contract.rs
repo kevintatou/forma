@@ -14,7 +14,10 @@ use std::{
 
 fn finish<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
-    match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+    match future
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
         Poll::Ready(value) => value,
         Poll::Pending => panic!("fixture unexpectedly pending"),
     }
@@ -188,13 +191,15 @@ fn cancelled_pending_extension_is_dropped() {
         &identity,
         ExtensionCapabilities::none(),
         budget(),
-        |_| poll_fn(|_| {
-            if stopped.load(Ordering::SeqCst) {
-                Poll::Ready(ExtensionStop::Cancelled)
-            } else {
-                Poll::Pending
-            }
-        }),
+        |_| {
+            poll_fn(|_| {
+                if stopped.load(Ordering::SeqCst) {
+                    Poll::Ready(ExtensionStop::Cancelled)
+                } else {
+                    Poll::Pending
+                }
+            })
+        },
     );
     let mut future = pin!(future);
     let mut context = Context::from_waker(Waker::noop());

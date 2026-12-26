@@ -287,7 +287,9 @@ mod tests {
         );
         let mut future = pin!(future);
         assert_eq!(
-            future.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+            future
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop())),
             Poll::Ready(Err(ExtensionError::DeadlineExceeded))
         );
     }
