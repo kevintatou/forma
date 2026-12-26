@@ -5,167 +5,42 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#FAF9F6">
 <title>Forma — Identity, composed.</title>
-<meta name="description" content="A code-first, open-source framework for complete identity applications. Rust first. Composable by design. Follow Forma's development.">
+<meta name="description" content="A code-first, open-source framework for identity applications. Rust first. In development, not for production.">
 <meta property="og:title" content="Forma — Identity, composed.">
-<meta property="og:description" content="A framework for building identity applications in code. In development. Rust first, Java planned.">
+<meta property="og:description" content="Build identity applications in code. In development, Rust first.">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary">
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
-<link rel="stylesheet" href="/styles.css">
-<script src="/parallax.js" defer></script>
-<link rel="stylesheet" href="/journey-playground.css">
-<script type="module" src="/journey-playground.mjs"></script>
-<script type="module" src="/quick-tabs.mjs"></script>
+<link rel="stylesheet" href="/landing.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="header wrap">
-<a class="logo" href="/" aria-label="Forma home"><img src="/assets/forma-lockup.svg" width="155" height="46" alt="forma"></a>
-<nav aria-label="Main navigation"><a href="#quickstart">Quickstart</a><a href="/docs/">Docs</a><a href="#development">Development</a><a class="github" href="https://github.com/kevintatou/forma">GitHub <span aria-hidden="true">↗</span></a></nav>
+<header>
+<a href="/" aria-label="Forma home"><img src="/assets/forma-lockup.svg" width="130" height="39" alt="forma"></a>
+<a href="https://github.com/kevintatou/forma">GitHub <span aria-hidden="true">↗</span></a>
 </header>
 <main id="main">
-<section class="hero wrap" aria-labelledby="hero-title">
-<div class="hero-copy">
-<a class="status" href="#development"><span class="dot" aria-hidden="true"></span> In development <span aria-hidden="true">↗</span></a>
-<h1 id="hero-title">Identity,<br>composed<span class="violet">.</span></h1>
-<p class="intro">A framework for building<br>identity applications in code.</p>
-<div class="actions"><a class="button primary" href="#quickstart">Try the quickstart <span aria-hidden="true">↓</span></a><a class="button quiet" href="https://github.com/kevintatou/forma">Explore source <span aria-hidden="true">↗</span></a></div>
-
-</div>
-<div class="hero-art" aria-hidden="true"><img src="/assets/forma-flow.svg" alt="" width="1000" height="700"></div>
-
-<div class="hero-bottom"><span>OPEN STANDARDS</span><span>YOUR CODE</span><span>YOUR INFRASTRUCTURE</span></div>
+<section class="hero">
+<h1>Identity,<br>composed<span>.</span></h1>
+<p>Build sign-in as a Rust application.<br>Your code, your infrastructure.</p>
+<a class="button" href="#quickstart">Try it locally</a>
 </section>
-<section class="examples wrap" id="quickstart" aria-labelledby="quickstart-title">
-<div class="examples-heading"><div><p class="eyebrow">Developer preview / Rust</p><h2 id="quickstart-title">From zero to sign-in.</h2></div><p>Explore the proposed developer journey. Our alpha goal is a verified local OIDC sign-in in five minutes from documented prerequisites. This walkthrough is simulated; the SDK is not released.</p></div>
-<fieldset class="quick-tabs">
-<legend class="sr-only">Quickstart steps</legend>
-<input type="radio" name="quickstep" id="quick-create" checked><label for="quick-create">1. Create</label>
-<input type="radio" name="quickstep" id="quick-code"><label for="quick-code">2. Compose</label>
-<input type="radio" name="quickstep" id="quick-run"><label for="quick-run">3. Sign in</label>
-<div class="quick-panel create-panel"><div class="quick-copy"><h3>Start with your own application.</h3><p>Create a Rust starter with a local demo client and isolated development credentials. No Docker or external database required for the planned local demo.</p></div><div class="snippet"><div class="snippet-label">Terminal <span>CLI concept</span></div><pre tabindex="0" aria-label="Proposed Forma project creation command"><code>forma new my-identity</code></pre></div></div>
-<div class="quick-panel code-panel"><div class="quick-copy"><h3>Define the client and authentication flow.</h3><p>Client settings, scopes, PKCE and authentication are expressed in Rust. You own the application.</p></div><div class="snippet"><div class="snippet-label">src/main.rs <span>API concept</span></div><pre tabindex="0" aria-label="Proposed Rust identity application"><code><span class="kw">use</span> forma::prelude::*;
-
-<span class="kw">fn</span> main() -&gt; Result&lt;()&gt; {
-    <span class="kw">let</span> mut app = App::new();
-    <span class="kw">let</span> login = Flow::new()
-        .then(Password::local());
-
-    app.register_client(
-        Client::public(<span class="str">"demo"</span>)
-            .redirect_uri(<span class="str">"http://127.0.0.1:3000/callback"</span>)
-            .scopes([<span class="str">"openid"</span>, <span class="str">"profile"</span>])
-            .authorization_code_with_pkce()
-            .authentication(login),
-    )?;
-
-    app.run()
-}</code></pre></div></div>
-<div class="quick-panel run-panel"><div class="quick-copy"><h3>Run locally. Explore the journey.</h3><p>Try the illustrative standard sign-in or step-up MFA path below. The MFA example adds a conditional step to the starter flow.</p><div class="snippet"><div class="snippet-label">Terminal <span>Illustrative session</span></div><pre tabindex="0" aria-label="Proposed local development command and output"><code>forma dev --project my-identity
-
-<span class="str">Identity server ready</span>
-Demo client: http://127.0.0.1:3000
-Development mode · local only</code></pre></div></div><div class="hero-demo">
-<div class="demo-header"><span>login.rs</span><span>Interactive concept</span></div>
-<pre tabindex="0" aria-label="Proposed authentication flow in Rust"><code><span class="kw">let</span> login = Flow::new()
-    .then(password)
-    .then_if(needs_mfa, totp);</code></pre>
-<fieldset class="flow-preview">
-<legend>Preview the sign-in flow</legend>
-<input type="radio" name="journey" id="journey-standard" checked><label for="journey-standard">Standard</label>
-<input type="radio" name="journey" id="journey-stepup"><label for="journey-stepup">Step-up MFA</label>
-<div class="journey" aria-hidden="true">
-<div class="flow-step"><span>✓</span> Password</div><div class="flow-connector"></div>
-<div class="flow-step"><span>?</span> Risk check</div><div class="flow-connector"></div>
-<div class="flow-step conditional"><span class="mfa-standard">–</span><span class="mfa-stepup">✓</span> TOTP <small class="mfa-standard">Skipped</small></div><div class="flow-connector"></div>
-<div class="flow-step last"><span>✓</span> Issue tokens</div>
-</div>
-<p class="journey-description mfa-standard">Password accepted, MFA not required. The flow proceeds to token issuance.</p>
-<p class="journey-description mfa-stepup">Risk policy requires MFA. The flow proceeds only after TOTP succeeds.</p>
-</fieldset>
-<div class="demo-footer">Illustration only • No live authentication</div>
-</div>
-<div id="playground" aria-labelledby="playground-title">
-<h3 id="playground-title">See a sign-in come to life.</h3>
-<p class="playground-intro">Try a simulated e-ID sign-in, like BankID. See how Forma pauses while you approve and resumes when the result arrives.</p>
-<div class="playground-grid">
-<div class="playground-panel">
-<div class="playground-top"><span>Your sign-in</span><span class="playground-sandbox">Simulation</span></div>
-<ol class="playground-steps" aria-label="Sign-in progress">
-<li data-step="0"><span>1</span> Request</li>
-<li data-step="1"><span>2</span> Approve</li>
-<li data-step="2"><span>3</span> Complete</li>
-</ol>
-<div class="playground-story">
-<div class="playground-symbol" data-symbol aria-hidden="true">→</div>
-<div class="playground-status" data-status role="status">Sign in to your demo app</div>
-<p class="playground-description" data-description>No account needed. Start a mock identity check.</p>
-</div>
-<button type="button" class="playground-primary" data-primary disabled>Start sign-in <span aria-hidden="true">→</span></button>
-<button type="button" class="playground-cancel" data-event="cancel" hidden>Cancel sign-in</button>
-</div>
-<div class="playground-code">
-<div class="playground-live"><strong>What Forma does</strong><span class="playground-execution" data-execution>Ready</span></div>
-<p class="playground-summary" data-summary>Ready to receive the sign-in request.</p>
-<details class="playground-details">
-<summary>See the code <span aria-hidden="true">+</span></summary>
-<div class="playground-operation"><span data-operation>1 · Request</span><span class="playground-sandbox">Simulated</span></div>
-<div class="playground-inspector-code snippet">
-<div class="snippet-label">journey.rs <span>Rust API excerpt</span></div>
-<pre tabindex="0" aria-label="Illustrative Rust code showing the current operation"><code><span class="playground-line" data-line="start"><span class="kw">let</span> ticket = journey.start(&amp;binding).await?;</span><span class="playground-line playground-comment" data-line="wait">// Wait for the identity provider</span><span class="playground-line" data-line="resume"><span class="kw">let</span> result = journey.resume(&amp;ticket, &amp;binding).await?;</span><span class="playground-line" data-line="cancel" hidden>journey.cancel(&amp;ticket, &amp;binding)?;</span></code></pre>
-</div>
-<div class="playground-saved"><span>Saved progress</span><strong data-ticket>Not started</strong></div>
-<details class="playground-advanced">
-<summary>Trace and failure scenarios <span aria-hidden="true">+</span></summary>
-<p>A checkpoint is saved progress. Forma prevents expired or previously used checkpoints from continuing a sign-in.</p>
-<div class="playground-trace"><p>SIMULATED TRACE</p><ol data-trace aria-live="polite"><li>Start a sign-in to see what happens.</li></ol></div>
-<p class="playground-test-label">Try a failure scenario</p>
-<div class="playground-controls" aria-label="Simulated failure scenarios">
-<button type="button" data-event="resume" hidden>Check before approval</button>
-<button type="button" data-event="replay" hidden>Reuse old ticket</button>
-<button type="button" data-event="expire" hidden>Simulate expiry</button>
-<button type="button" data-event="reset" hidden>Reset demo</button>
-</div>
-<p data-scenario-note>Start the demo to unlock failure scenarios.</p>
-<a class="playground-source" href="https://github.com/kevintatou/forma/pull/37">See the actual Rust checkpoint tests ↗</a>
-</details>
-</details>
-</div>
-</div>
-<p class="playground-note">Safe browser-only simulation. No real accounts, tokens, credentials or identity server.</p>
-<noscript><p>Enable JavaScript to try the local simulation.</p></noscript>
-<div class="playground-next">
-<div><h4>Make it yours.</h4><p>Try the current Rust example on your machine. It registers a synthetic client and composes mock components; a deployable identity server is not released yet.</p></div>
-<details class="playground-run">
-<summary>Run locally <span aria-hidden="true">↗</span></summary>
-<div class="snippet"><div class="snippet-label">Terminal <span>Requires Git and Rust</span></div><pre tabindex="0"><code>git clone https://github.com/kevintatou/forma
-cd forma
-cargo run --locked -p forma --example local_application</code></pre></div>
-<a href="https://github.com/kevintatou/forma/blob/main/crates/forma/examples/local_application.rs">View complete example ↗</a>
-<p>One-click deployment is a future preview goal, not available today.</p>
-</details>
-</div>
-</div>
-</div>
-</fieldset>
-<p class="examples-foot"><span class="dot" aria-hidden="true"></span> Local development defaults only. Production requires explicit signing keys and secure configuration.</p>
-<a class="text-link docs-link" href="/docs/">Explore authentication, claims, policies and testing in the docs ↗</a>
+<section id="quickstart" aria-labelledby="quickstart-title">
+<h2 id="quickstart-title">Three commands to sign-in.</h2>
+<pre tabindex="0"><code>forma new first-login --experimental-oidc
+cd first-login
+forma dev</code></pre>
+<p class="note">Developer preview from a source checkout, on Linux x86_64. Synthetic users only, not for production. <a href="https://github.com/kevintatou/forma#developer-alpha-quickstart">Install and full steps</a></p>
 </section>
-<section class="idea wrap" id="idea" aria-labelledby="idea-title">
-<div class="principles-intro"><h2 id="idea-title">Your application.<br>Not someone else's plugin.</h2><p>Forma is designed to give you the application entry point. The framework handles protocol mechanics; your code defines the identity experience.</p></div>
-<div class="principles">
-<article><h3>Write it.</h3><p>Define authentication and business rules in ordinary code, using your IDE and existing libraries.</p></article>
-<article><h3>Compose it.</h3><p>Share flows, policies and claims enrichment between clients.</p></article>
-<article><h3>Test it. Run it.</h3><p>Test identity logic locally. Deploy on your infrastructure, from a VM to the cloud.</p></article>
-</div>
-</section>
-<section class="benchmark wrap" id="benchmarks" aria-labelledby="bench-title"><div class="examples-heading"><div><p class="eyebrow">Alpha developer experience</p><h2 id="bench-title">Same task.<br>Same stopwatch.</h2></div><p>We want Forma to be measurably easier to build with. We will compare equivalent journeys on pinned versions and identical runners, publish the methodology and report results even when we lose.</p></div>
-<div class="target-panel"><div><p class="eyebrow">First verified local OIDC sign-in</p><div class="target-number">≤ 5<span> min</span></div><p>Forma alpha goal, not a measured result. Starts with documented prerequisites installed; cold install and build times are recorded separately.</p></div><div class="target-details"><div><strong>2</strong> Forma scaffold and run commands (maximum target)</div><div><strong>0</strong> mandatory external services for the local demo (target)</div></div></div>
-<div class="comparison-table" role="region" aria-label="Planned comparative benchmark" tabindex="0"><table><thead><tr><th>Framework</th><th>First sign-in</th><th>Change a flow or claim</th><th>Diagnose a failure</th></tr></thead><tbody><tr><th>Forma</th><td>Not measured</td><td>Not measured</td><td>Not measured</td></tr><tr><th>Janssen / Agama</th><td>Pending</td><td>Pending</td><td>Pending</td></tr><tr><th>Keycloak</th><td>Planned</td><td>Planned</td><td>Planned</td></tr></tbody></table></div><p class="benchmark-note">No comparative claims until reproducible measurements exist. <a href="https://github.com/kevintatou/forma/issues/6">Follow the benchmark protocol ↗</a></p></section>
-<section class="development wrap" id="development" aria-labelledby="development-title">
-<div class="development-note"><div><p class="eyebrow">Where we are</p><h2 id="development-title">Taking shape.</h2><p>Native Rust SDK experiments underway. Not released yet.<br>Rust first. Java SDK planned.</p></div><a class="button primary" href="https://github.com/kevintatou/forma">Follow on GitHub <span aria-hidden="true">↗</span></a></div>
+<section class="points" aria-label="What Forma gives you">
+<div><h3>Write it.</h3><p>Claims and policies in ordinary code.</p></div>
+<div><h3>Test it.</h3><p>Run security regressions with <code>forma test</code>.</p></div>
+<div><h3>See it.</h3><p>Inspect which step stopped a sign-in.</p></div>
 </section>
 </main>
-<footer class="wrap footer"><a class="logo" href="/" aria-label="Forma home"><img src="/assets/forma-lockup.svg" width="115" height="35" alt="forma"></a><p>An open-source identity framework.</p><a href="https://github.com/kevintatou/forma">Source &amp; development <span aria-hidden="true">↗</span></a></footer>
+<footer>
+<span>Apache-2.0</span>
+<a href="https://github.com/kevintatou/forma/tree/main/docs">Docs</a>
+</footer>
 </body>
 </html>
