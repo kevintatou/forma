@@ -380,6 +380,10 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
                     ran = f"operation {op}: component 3: conditional check — accepted" in trace
                     if ran != (conditional == "accepted"):
                         raise RuntimeError("Conditional check execution did not match decision")
+                log.seek(0)
+                output = log.read()
+                if re.search(r"eyJ[A-Za-z0-9_-]{10,}\.|code=|code_verifier|PRIVATE KEY|access_token|id_token", output):
+                    raise RuntimeError("Development server output exposed a protocol artifact")
                 files = sorted((project / ".forma-preview").glob("run-*.events"))
                 if not files:
                     raise RuntimeError("Missing observed Inspector trace")

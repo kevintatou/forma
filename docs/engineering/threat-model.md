@@ -27,30 +27,30 @@ Status values: **tested** means an automated test exercises it today; **planned*
 | # | Threat | Mitigation | Status |
 |---|---|---|---|
 | T1 | Authorization code replay | Codes are single use; the engine consumes before issuing. All grant failures return `InvalidGrant`. | tested (conformance `replay`, both adapters) |
-| T2 | Code interception without the verifier | S256 PKCE required; wrong verifier rejected. `plain` and missing PKCE rejected by the engine. | tested (`wrong_verifier`); `plain`/missing PKCE tested on oauth-as experiment, **planned** for the Authkestra adapter |
+| T2 | Code interception without the verifier | S256 PKCE required; wrong verifier rejected. `plain` and missing PKCE rejected by the engine. | tested (`wrong_verifier`; `plain` and missing PKCE in `wire_requests` and bridge `engine_refuses_missing_and_plain_pkce`) |
 | T3 | Open redirect or redirect substitution | Exact registered redirect; loopback only, no wildcards or queries (`LoopbackRedirect`). Mismatch rejected at exchange. | tested (`redirect_mismatch`; unit tests in `local_contract`) |
 | T4 | Code used by a different client | Client binding checked at exchange. | tested (`wrong_client`) |
 | T5 | Silent capability downgrade (for example no ID token) | `GuardedEngine` refuses requests for capabilities the engine does not advertise. | tested (`id_token` fail-closed; `engine_without_capabilities_is_refused_before_delegation`) |
 | T6 | Error messages reveal which check failed | One `InvalidGrant` for all grant failures. | tested indirectly (suite expects the same error for each case) |
-| T7 | Secrets in logs or `Debug` output | Codes, verifiers, tokens and challenges redact in `Debug`. No code or token logging. | tested for types; log review **planned** |
-| T8 | Forged or wrong token accepted by clients | Independent verifier checks issuer, audience, signature, expiry and, for ID tokens, nonce. | **planned** for Authkestra (#13); introspection check exists for oauth-as opaque tokens |
+| T7 | Secrets in logs or `Debug` output | Codes, verifiers, tokens and challenges redact in `Debug`. No code or token logging. | tested for types; the starter smoke test fails if development server output contains a code, verifier, key or token |
+| T8 | Forged or wrong token accepted by clients | Independent verifier checks issuer, audience, signature, expiry and, for ID tokens, nonce. | tested (independent JWT verification of signature, issuer, audience, nonce and expiry; wrong issuer, audience and signature rejected) |
 | T9 | Protected claims overwritten by application claims | Protocol-owned claim names rejected (`ProtectedClaim`); collisions fail. | tested (`claims_contract`) |
-| T10 | Failed extension or enrichment still issues tokens | Enrichment failure returns `EnrichmentDenied`; no tokens issued. | tested (`claims_contract`); engine-level hook failure **planned** |
-| T11 | Expired code accepted | Short TTL enforced by the engine. | tested on oauth-as experiment; **planned** as a shared suite case |
+| T10 | Failed extension or enrichment still issues tokens | Enrichment failure returns `EnrichmentDenied`; no tokens issued. | tested (`claims_contract`; bridge `enrichment_failures_never_return_tokens`) |
+| T11 | Expired code accepted | Short TTL enforced by the engine. | tested on the shipped Authkestra adapter (`expired_authorization_code_is_an_invalid_grant`) and on oauth-as |
 | T12 | Session or journey continuation replay | Continuation capability is consumed before the provider is called; not serializable. | tested (`journey_contract`) |
-| T13 | Development keys used in production | Dev keys generated per run, labeled, never committed. | **planned** (check in CI that no private key material is committed) |
+| T13 | Development keys used in production | Dev keys generated per run, labeled, never committed. | tested (`tests/test_no_committed_secrets.py` in the progress check; keys generated per run) |
 | T14 | Dependency compromise or known-vulnerable engine | Pinned versions and fork commit (ADR 0007), engine boundary check, `cargo deny`, individually justified ignores (#56). | tested in CI; no advisory exceptions currently |
+| T15 | DNS rebinding, cross-site or forged requests to the local host | Exact `Host`; `Sec-Fetch-Site: same-origin` to authorize; exact `Origin`, session cookie and one-use CSRF to continue; bounded bodies. | tested (bridge `http` tests; `exact_origin_host_and_unique_cookie_required`) |
 
 ## Explicit non-goals and limits
 
 No real users or credentials, no public listener, no refresh tokens, no device grant, no confidential-client authentication, no rate limiting, no independent security review. Do not claim OIDC until discovery, JWKS, ID token and nonce are independently verified.
 
-## Executable test plan (to be added with #13)
+## Open verification gaps
 
-1. Add `expired code`, `missing PKCE` and `plain PKCE` cases to the shared suite so every adapter runs them.
-2. Add an independent verifier (separate crate or script, not the engine's own library) that checks issuer, audience, signature, expiry and nonce for Authkestra ID tokens, with negative cases for each.
-3. Add a CI check that fails if private key material or tokens appear in the repository.
-4. Re-run the full list on every engine bump (ADR 0006, engine pin policy).
+- Re-run the whole table on every engine bump (ADR 0006, engine pin policy).
+- The bridge and HTTP host tests run in the path-filtered bridge workflow, not in a required branch check.
+- No independent security review.
 
 ## Review
 

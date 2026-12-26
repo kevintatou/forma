@@ -358,6 +358,8 @@ async fn enrichment_failures_never_return_tokens() {
     }
 }
 
+mod http;
+
 mod browser {
     use super::*;
     use tokio::net::TcpListener;
