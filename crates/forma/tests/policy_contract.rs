@@ -2,7 +2,8 @@ use forma::{
     ClientId, LocalApplication, LocalClient, LocalError, LoopbackRedirect, NativePolicy,
     PolicyAction, PolicyDecision, PolicyDenial, PolicyError, PolicyValue, SyntheticAuthentication,
     SyntheticCheck, SyntheticContext, SyntheticFlow, SyntheticIdentity, SyntheticPolicyCheck,
-    SyntheticPolicyContext, SyntheticPolicyFacts, SyntheticPolicyProvider, evaluate_synthetic_policy,
+    SyntheticPolicyContext, SyntheticPolicyFacts, SyntheticPolicyProvider,
+    evaluate_synthetic_policy,
 };
 use std::{
     future::{Future, ready},
@@ -116,7 +117,10 @@ fn context_isolation_precedes_provider_invocation() {
 struct Failed;
 
 impl SyntheticPolicyProvider for Failed {
-    fn evaluate(&self, _context: SyntheticPolicyContext<'_>) -> Result<PolicyDecision, PolicyError> {
+    fn evaluate(
+        &self,
+        _context: SyntheticPolicyContext<'_>,
+    ) -> Result<PolicyDecision, PolicyError> {
         Err(PolicyError::EvaluationFailed)
     }
 }
@@ -140,7 +144,10 @@ fn empty_inapplicable_and_failed_policies_deny_with_safe_reasons() {
         );
     }
     let failure = evaluate_synthetic_policy(&Failed, &client, &user, &login, Some(&facts));
-    assert_eq!(failure, PolicyDecision::Deny(PolicyDenial::EvaluationFailed));
+    assert_eq!(
+        failure,
+        PolicyDecision::Deny(PolicyDenial::EvaluationFailed)
+    );
     assert_eq!(failure.enforce(), Err(LocalError::AuthenticationDenied));
     assert!(!format!("{failure:?}").contains("private"));
 }
@@ -151,7 +158,10 @@ fn invalid_duplicate_and_excess_facts_are_rejected() {
     let user = subject("synthetic-demo");
     let op = action("sign-in");
     let empty = || SyntheticPolicyFacts::new(&client, &user, &op);
-    assert!(matches!(PolicyAction::new(""), Err(PolicyError::InvalidName)));
+    assert!(matches!(
+        PolicyAction::new(""),
+        Err(PolicyError::InvalidName)
+    ));
     assert!(matches!(
         empty().with_role("bad role"),
         Err(PolicyError::InvalidName)
@@ -178,7 +188,10 @@ fn invalid_duplicate_and_excess_facts_are_rejected() {
     for n in 0..32 {
         facts = facts.with_role(&format!("role-{n}")).unwrap();
     }
-    assert!(matches!(facts.with_role("overflow"), Err(PolicyError::Capacity)));
+    assert!(matches!(
+        facts.with_role("overflow"),
+        Err(PolicyError::Capacity)
+    ));
 }
 
 struct Login;

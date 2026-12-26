@@ -247,7 +247,11 @@ impl NativePolicy {
         Ok(self)
     }
 
-    pub fn require_attribute(mut self, name: &str, value: PolicyValue) -> Result<Self, PolicyError> {
+    pub fn require_attribute(
+        mut self,
+        name: &str,
+        value: PolicyValue,
+    ) -> Result<Self, PolicyError> {
         add_attribute(&mut self.attributes, name, value)?;
         Ok(self)
     }
@@ -296,7 +300,11 @@ impl<P, F> SyntheticPolicyCheck<P, F> {
 impl<P, F> SyntheticCheck for SyntheticPolicyCheck<P, F>
 where
     P: SyntheticPolicyProvider,
-    F: Fn(&ClientId, &SyntheticIdentity, &PolicyAction) -> Result<SyntheticPolicyFacts, PolicyError>
+    F: Fn(
+            &ClientId,
+            &SyntheticIdentity,
+            &PolicyAction,
+        ) -> Result<SyntheticPolicyFacts, PolicyError>
         + Send
         + Sync,
 {
