@@ -18,14 +18,16 @@ use authkestra_op::{
     store::{CompositeOpStore, PreSignHook},
 };
 use forma::{
-    AuthorizationCode, AuthorizationRequest, Capability, CodeExchange, EngineError, IssuedTokens,
-    LocalClient, LocalScope, ProtocolEngine, SyntheticGrantEnrichment,
+    AuthorizationCode, AuthorizationRequest, BearerTokenMetadata, Capability, CodeExchange,
+    EngineError, IssuedTokens, LocalClient, LocalScope, OidcMetadata, ProtocolEngine,
+    Rs256PublicKey, SyntheticGrantEnrichment,
 };
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, num::NonZeroU64, time::Duration};
 use tokio::sync::Mutex;
 use url::{Host, Url};
 
 mod enrichment;
+pub mod wire;
 
 /// Registrations live as long as the process; the engine's store needs a TTL.
 const REGISTRATION_TTL: Duration = Duration::from_secs(365 * 24 * 60 * 60);
@@ -50,6 +52,21 @@ fn is_local(value: &str) -> bool {
         && url.fragment().is_none()
 }
 
+// The local HTTP transport mounts routes at the origin root. Do not silently
+// canonicalize a configured issuer or advertise endpoints at an unmounted path.
+fn is_local_issuer(value: &str) -> bool {
+    is_local(value)
+        && Url::parse(value).is_ok_and(|url| url.origin().ascii_serialization() == value)
+}
+
+fn local_scope(value: &str) -> Result<LocalScope, EngineError> {
+    match value {
+        "openid" => Ok(LocalScope::OpenId),
+        "profile" => Ok(LocalScope::Profile),
+        _ => Err(EngineError::Failed),
+    }
+}
+
 /// An in-memory Authkestra OP with explicitly registered public clients.
 pub struct AuthkestraEngine {
     config: OpConfig,
@@ -65,9 +82,9 @@ impl AuthkestraEngine {
     ///
     /// # Errors
     ///
-    /// [`EngineError::InvalidRequest`] for a duplicate client, or an issuer or
-    /// redirect that is not explicit HTTP loopback. [`EngineError::Failed`] if
-    /// the engine rejects the key.
+    /// [`EngineError::InvalidRequest`] for missing or duplicate clients, or an
+    /// issuer that is not a canonical HTTP loopback origin or redirect outside
+    /// explicit HTTP loopback. [`EngineError::Failed`] if the engine rejects the key.
     pub async fn new(
         issuer: &str,
         private_key_pem: &[u8],
@@ -106,7 +123,10 @@ impl AuthkestraEngine {
         clients: &[(&str, &str, &[LocalScope])],
         hook: Option<PreSignHook>,
     ) -> Result<Self, EngineError> {
-        if !is_local(issuer) || clients.iter().any(|(_, redirect, _)| !is_local(redirect)) {
+        if !is_local_issuer(issuer)
+            || clients.is_empty()
+            || clients.iter().any(|(_, redirect, _)| !is_local(redirect))
+        {
             return Err(EngineError::InvalidRequest);
         }
         let registrations = MemoryStore::<ClientRegistration>::new();
@@ -145,9 +165,14 @@ impl AuthkestraEngine {
         if let Some(hook) = hook {
             store = store.with_pre_sign_hook(hook);
         }
+        let scopes_supported = [LocalScope::OpenId, LocalScope::Profile]
+            .into_iter()
+            .filter(|scope| clients.iter().any(|(_, _, scopes)| scopes.contains(scope)))
+            .map(|scope| scope.as_str().into())
+            .collect();
         let config = OpConfig {
             issuer: issuer.into(),
-            scopes_supported: vec!["openid".into(), "profile".into()],
+            scopes_supported,
             response_types_supported: vec!["code".into()],
             grant_types_supported: vec!["authorization_code".into()],
             id_token_signing_alg: "RS256".into(),
@@ -171,10 +196,34 @@ impl AuthkestraEngine {
         })
     }
 
+    fn signing_key(&self) -> Result<Rs256PublicKey, EngineError> {
+        let jwk = self.tokens.public_jwk().ok_or(EngineError::Failed)?;
+        if jwk.kty != "RSA"
+            || jwk.alg.as_deref() != Some("RS256")
+            || !jwk.is_usable_for_signature_verification()
+        {
+            return Err(EngineError::Failed);
+        }
+        Ok(Rs256PublicKey {
+            kid: jwk
+                .kid
+                .filter(|value| !value.is_empty())
+                .ok_or(EngineError::Failed)?,
+            modulus: jwk
+                .n
+                .filter(|value| !value.is_empty())
+                .ok_or(EngineError::Failed)?,
+            exponent: jwk
+                .e
+                .filter(|value| !value.is_empty())
+                .ok_or(EngineError::Failed)?,
+        })
+    }
+
     /// Public JWK components for independent verification of issued tokens.
     pub fn public_jwk(&self) -> Option<(String, String)> {
-        let jwk = self.tokens.public_jwk()?;
-        Some((jwk.n?, jwk.e?))
+        let key = self.signing_key().ok()?;
+        Some((key.modulus, key.exponent))
     }
 }
 
@@ -185,7 +234,24 @@ impl ProtocolEngine for AuthkestraEngine {
             Capability::PkceS256,
             Capability::IdToken,
             Capability::OidcProfile,
+            Capability::OidcMetadata,
         ]
+    }
+
+    fn oidc_metadata(&self) -> Result<OidcMetadata, EngineError> {
+        Ok(OidcMetadata {
+            issuer: self.config.issuer.clone(),
+            authorization_endpoint: self.config.authorization_endpoint(),
+            token_endpoint: self.config.token_endpoint(),
+            jwks_uri: self.config.jwks_url(),
+            scopes_supported: self
+                .config
+                .scopes_supported
+                .iter()
+                .map(|scope| local_scope(scope))
+                .collect::<Result<Vec<_>, _>>()?,
+            signing_key: self.signing_key()?,
+        })
     }
 
     async fn authorize(
@@ -258,6 +324,22 @@ impl ProtocolEngine for AuthkestraEngine {
         let response = handle_token(native, None, &self.config, store.as_mut(), &self.tokens)
             .await
             .map_err(|_| EngineError::InvalidGrant)?;
-        Ok(IssuedTokens::new(response.access_token, response.id_token))
+        // Do not silently downgrade an unexpected response to a bearer token.
+        if response.token_type != "Bearer"
+            || response.refresh_token.is_some()
+            || response.issued_token_type.is_some()
+        {
+            return Err(EngineError::Failed);
+        }
+        let expires_in = NonZeroU64::new(response.expires_in).ok_or(EngineError::Failed)?;
+        let granted_scopes = response
+            .scope
+            .as_deref()
+            .ok_or(EngineError::Failed)?
+            .split_ascii_whitespace()
+            .map(local_scope)
+            .collect::<Result<Vec<_>, _>>()?;
+        let metadata = BearerTokenMetadata::new(expires_in, granted_scopes)?;
+        Ok(IssuedTokens::new(response.access_token, response.id_token).with_bearer_metadata(metadata))
     }
 }

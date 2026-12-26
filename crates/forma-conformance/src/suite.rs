@@ -57,7 +57,8 @@ pub async fn run<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
     wrong_client(engine).await?;
     id_token(engine).await?;
     nonce(engine).await?;
-    profile_scope(engine).await
+    profile_scope(engine).await?;
+    oidc_metadata(engine)
 }
 
 async fn happy_path<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
@@ -245,6 +246,29 @@ async fn profile_scope<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
         .map_err(|e| format!("profile exchange: {e}"))?;
     if tokens.id_token().is_none() {
         return Err("profile scope requested but no ID token issued".into());
+    }
+    Ok(())
+}
+
+fn oidc_metadata<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
+    if !engine.supports(Capability::OidcMetadata) {
+        return expect_err(
+            engine.oidc_metadata(),
+            EngineError::Unsupported(Capability::OidcMetadata),
+            "unsupported OIDC metadata must fail closed",
+        );
+    }
+    let metadata = engine.oidc_metadata().map_err(|e| e.to_string())?;
+    if metadata.issuer.is_empty()
+        || metadata.authorization_endpoint.is_empty()
+        || metadata.token_endpoint.is_empty()
+        || metadata.jwks_uri.is_empty()
+        || !metadata.scopes_supported.contains(&forma::LocalScope::OpenId)
+        || metadata.signing_key.kid.is_empty()
+        || metadata.signing_key.modulus.is_empty()
+        || metadata.signing_key.exponent.is_empty()
+    {
+        return Err("advertised OIDC metadata is incomplete".into());
     }
     Ok(())
 }

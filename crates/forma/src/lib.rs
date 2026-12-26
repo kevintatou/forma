@@ -14,8 +14,9 @@ pub use claims::{
     SyntheticEnrichedIdentity, SyntheticGrantContext, SyntheticGrantEnrichment,
 };
 pub use engine::{
-    AuthorizationCode, AuthorizationRequest, Capability, CodeExchange, EngineError, GuardedEngine,
-    IssuedTokens, Nonce, PkceChallenge, PkceVerifier, ProtocolEngine,
+    AuthorizationCode, AuthorizationRequest, BearerTokenMetadata, Capability, CodeExchange,
+    EngineError, GuardedEngine, IssuedTokens, Nonce, OidcMetadata, PkceChallenge, PkceVerifier,
+    ProtocolEngine, Rs256PublicKey,
 };
 pub use flow::{SyntheticCheck, SyntheticFlow};
 pub use journey::{
