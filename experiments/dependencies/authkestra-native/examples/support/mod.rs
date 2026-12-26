@@ -1,27 +1,24 @@
-use authkestra_engine::{
-    auth::state::Identity,
-    store::{KvStore, memory::MemoryStore},
-    token::TokenManager,
-};
-use authkestra_op::{
-    ClientRegistration, GrantType, OpConfig, OpStore,
-    handlers::{
-        AuthorizeOutcome, AuthorizeRequest, JwksResponse, OidcDiscovery, TokenRequest,
-        handle_authorize, handle_token,
-    },
-    store::{CompositeOpStore, PreSignClaims, PreSignClaimsError, PreSignHook},
-};
 use axum::{
-    Form, Json, Router,
-    extract::{Query, State},
+    Json, Router,
+    body::Bytes,
+    extract::{RawQuery, State},
     http::{StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use forma::{
-    ClaimTarget, ClaimValue, ClientId, LocalApplication, LocalClient, LocalError, LocalScope,
-    LoopbackRedirect, SyntheticAuthentication, SyntheticCheck, SyntheticClaims, SyntheticContext,
-    SyntheticFlow, SyntheticGrantContext, SyntheticGrantEnrichment, SyntheticIdentity,
+    ClaimTarget, ClaimValue, ClientId, EngineError, GuardedEngine, LocalApplication, LocalClient,
+    LocalError, LocalScope, LoopbackRedirect, SyntheticAuthentication, SyntheticCheck,
+    SyntheticClaims, SyntheticContext, SyntheticFlow, SyntheticGrantContext,
+    SyntheticGrantEnrichment, SyntheticIdentity,
+};
+use forma_authkestra::{
+    AuthkestraEngine,
+    wire::{
+        discovery_document, jwks_document,
+        requests::{AuthorizationQuery, parse_token_form},
+        token_document,
+    },
 };
 use std::{
     collections::HashMap,
@@ -128,141 +125,18 @@ impl SyntheticGrantEnrichment for DemoGrantEnrichment {
     }
 }
 
-// Experiment-only policy: one registered synthetic client, explicit profile
-// scope, target-specific allowlist, bounded text payloads and deadline.
-fn project(
-    claims: &SyntheticClaims,
-    scopes: &[LocalScope],
-) -> Result<PreSignClaims, PreSignClaimsError> {
-    let mut result = PreSignClaims::default();
-    for (target, allowed, output) in [
-        (ClaimTarget::AccessToken, "membership", &mut result.access),
-        (ClaimTarget::IdToken, "display_tier", &mut result.id),
-    ] {
-        for (name, value) in claims.iter(target) {
-            let ClaimValue::Text(value) = value else {
-                return Err(PreSignClaimsError);
-            };
-            if name != allowed
-                || !scopes.contains(&LocalScope::Profile)
-                || value.is_empty()
-                || value.len() > 64
-                || !value
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            {
-                return Err(PreSignClaimsError);
-            }
-            output.insert(name.into(), serde_json::Value::String(value.clone()));
-        }
-    }
-    Ok(result)
-}
+pub(crate) type LocalEngine = GuardedEngine<AuthkestraEngine>;
+const CODE_TTL: Duration = Duration::from_secs(60);
 
-fn grant_hook<E: SyntheticGrantEnrichment + 'static>(
-    client: LocalClient,
-    provider: E,
-) -> PreSignHook {
-    let provider = Arc::new(provider);
-    Arc::new(move |subject, client_id, granted_scope| {
-        let client = client.clone();
-        let provider = Arc::clone(&provider);
-        Box::pin(async move {
-            let started = Instant::now();
-            let result = async {
-                if client.id().as_str() != client_id {
-                    return Err(PreSignClaimsError);
-                }
-                let identity = SyntheticIdentity::new(subject).map_err(|_| PreSignClaimsError)?;
-                let scopes = granted_scope
-                    .split_ascii_whitespace()
-                    .map(|scope| match scope {
-                        "openid" => Ok(LocalScope::OpenId),
-                        "profile" => Ok(LocalScope::Profile),
-                        _ => Err(PreSignClaimsError),
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let context = SyntheticGrantContext::from_adapter(&client, &identity, &scopes)
-                    .map_err(|_| PreSignClaimsError)?;
-                let proposed = tokio::time::timeout(
-                    Duration::from_millis(500),
-                    provider.enrich_grant(context),
-                )
-                .await
-                .map_err(|_| PreSignClaimsError)?
-                .map_err(|_| PreSignClaimsError)?;
-                project(&proposed, &scopes)
-            }
-            .await;
-            record(
-                PreviewStep::PreSignEnrichment,
-                if result.is_ok() {
-                    PreviewOutcome::Accepted
-                } else {
-                    PreviewOutcome::Rejected
-                },
-                started,
-            );
-            result
-        })
-    })
-}
-
-pub(crate) async fn engine_at<A: SyntheticAuthentication>(
-    app: &LocalApplication<A>,
-    issuer: &str,
-) -> (OpConfig, Box<dyn OpStore>, TokenManager) {
-    engine_at_with_provider(app, issuer, DemoGrantEnrichment).await
-}
-
-pub(crate) async fn engine_at_with_provider<
+pub(crate) async fn guarded_engine_at<
     A: SyntheticAuthentication,
     E: SyntheticGrantEnrichment + 'static,
 >(
     app: &LocalApplication<A>,
     issuer: &str,
     provider: E,
-) -> (OpConfig, Box<dyn OpStore>, TokenManager) {
-    let local = app.client(&ClientId::new(CLIENT).unwrap()).unwrap();
-    let clients = MemoryStore::<ClientRegistration>::new();
-    #[allow(deprecated)]
-    let registration = ClientRegistration {
-        client_id: local.id().as_str().into(),
-        client_secret_hash: None,
-        redirect_uris: vec![local.redirect().as_str().into()],
-        grant_types: vec![GrantType::AuthorizationCode],
-        scopes: local
-            .scopes()
-            .iter()
-            .map(|scope| scope.as_str().into())
-            .collect(),
-        require_pkce: true,
-        allowed_audiences: vec![],
-        token_endpoint_auth_method: None,
-        jwks: None,
-    };
-    clients
-        .set(CLIENT, registration, Duration::from_secs(3600))
-        .await
-        .unwrap();
-    let store = CompositeOpStore::new(
-        clients,
-        MemoryStore::<authkestra_op::code::AuthorizationCode>::new(),
-        MemoryStore::<authkestra_op::refresh::RefreshToken>::new(),
-        MemoryStore::<authkestra_op::device::DeviceCodeSession>::new(),
-    )
-    .with_pre_sign_hook(grant_hook(local.clone(), provider));
-    let config = OpConfig {
-        issuer: issuer.into(),
-        scopes_supported: vec!["openid".into(), "profile".into()],
-        response_types_supported: vec!["code".into()],
-        grant_types_supported: vec!["authorization_code".into()],
-        id_token_signing_alg: "RS256".into(),
-        authorization_code_ttl_secs: 60,
-        access_token_ttl_secs: 300,
-        device_code_ttl_secs: 600,
-        token_exchange_enabled: false,
-    };
+) -> LocalEngine {
+    let client = app.client(&ClientId::new(CLIENT).unwrap()).unwrap();
     let key = Command::new("openssl")
         .args([
             "genpkey",
@@ -274,39 +148,50 @@ pub(crate) async fn engine_at_with_provider<
         .output()
         .expect("OpenSSL available");
     assert!(key.status.success());
-    let tokens = TokenManager::new_asymmetric(
-        &key.stdout,
-        Some(issuer.into()),
-        Some("ephemeral-key".into()),
+    GuardedEngine::new(
+        AuthkestraEngine::new_with_enrichment_observer(
+            issuer,
+            &key.stdout,
+            client,
+            provider,
+            |accepted, duration| {
+                let _ = OBSERVED_OPERATION.try_with(|(trace, operation)| {
+                    trace.record(
+                        *operation,
+                        PreviewStep::PreSignEnrichment,
+                        if accepted {
+                            PreviewOutcome::Accepted
+                        } else {
+                            PreviewOutcome::Rejected
+                        },
+                        duration,
+                    );
+                });
+            },
+        )
+        .await
+        .expect("valid loopback preview engine"),
     )
-    .expect("fixture key");
-    (config, Box::new(store), tokens)
 }
 
-// Never converts caller-supplied identity directly into an engine assertion.
-// The identity can only come from the registered, successful synthetic flow.
-pub(crate) async fn authorize<A: SyntheticAuthentication>(
+async fn authorize<A: SyntheticAuthentication>(
     app: &LocalApplication<A>,
-    req: AuthorizeRequest,
-    config: &OpConfig,
-    store: &mut dyn OpStore,
-) -> Result<AuthorizeOutcome, LocalError> {
+    req: AuthorizationQuery,
+    engine: &LocalEngine,
+) -> Result<String, EngineError> {
     let started = Instant::now();
-    let result = async {
-        let id = ClientId::new(req.client_id.clone())?;
-        let observed = OBSERVED_OPERATION
-            .try_with(|(trace, operation)| (trace.clone(), *operation))
-            .ok();
-        app.authenticate_synthetic_observed(
-            &id,
-            &req.redirect_uri,
+    let observed = OBSERVED_OPERATION
+        .try_with(|(trace, operation)| (trace.clone(), *operation))
+        .ok();
+    let result = app
+        .authenticate_synthetic_observed(
+            req.client(),
+            req.redirect(),
             observed
                 .as_ref()
                 .map(|(trace, operation)| (trace, *operation)),
         )
-        .await
-    }
-    .await;
+        .await;
     record(
         PreviewStep::Authentication,
         if result.is_ok() {
@@ -316,33 +201,25 @@ pub(crate) async fn authorize<A: SyntheticAuthentication>(
         },
         started,
     );
-    let user = result?;
-    let identity = Identity {
-        provider_id: "forma-synthetic".into(),
-        external_id: user.subject().into(),
-        email: None,
-        username: None,
-        attributes: HashMap::new(),
-    };
+    let user = result.map_err(|_| EngineError::InvalidRequest)?;
     let started = Instant::now();
-    let outcome = handle_authorize(req, identity, config, store).await;
+    let outcome = req.authorize(engine, user).await;
     record(
         PreviewStep::AuthorizationRedirect,
-        if matches!(outcome, AuthorizeOutcome::Redirect(_)) {
+        if outcome.is_ok() {
             PreviewOutcome::Returned
         } else {
             PreviewOutcome::Rejected
         },
         started,
     );
-    Ok(outcome)
+    outcome
 }
 
 struct Host<A> {
     app: LocalApplication<A>,
-    config: OpConfig,
-    store: Box<dyn OpStore>,
-    tokens: TokenManager,
+    issuer: String,
+    engine: LocalEngine,
     resumable: bool,
     trace: Option<PreviewTrace>,
     correlation: Correlation,
@@ -351,32 +228,29 @@ struct Host<A> {
 }
 type Shared<A> = Arc<Mutex<Host<A>>>;
 
-async fn discovery<A: SyntheticAuthentication>(
-    State(host): State<Shared<A>>,
-) -> Json<OidcDiscovery> {
+async fn discovery<A: SyntheticAuthentication>(State(host): State<Shared<A>>) -> Response {
     let host = host.lock().await;
-    let mut metadata = OidcDiscovery::from_config(&host.config);
-    metadata.userinfo_endpoint = None;
-    // This local host registers public clients only; do not advertise other methods.
-    metadata.token_endpoint_auth_methods_supported = vec!["none".into()];
-    Json(metadata)
+    match host.engine.oidc_metadata() {
+        Ok(metadata) => Json(discovery_document(&metadata)).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
-async fn jwks<A: SyntheticAuthentication>(State(host): State<Shared<A>>) -> Json<JwksResponse> {
+async fn jwks<A: SyntheticAuthentication>(State(host): State<Shared<A>>) -> Response {
     let host = host.lock().await;
-    Json(JwksResponse::new(host.tokens.public_jwk()))
+    match host.engine.oidc_metadata() {
+        Ok(metadata) => Json(jwks_document(&metadata)).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 async fn authorization<A: SyntheticAuthentication>(
     State(host): State<Shared<A>>,
     headers: axum::http::HeaderMap,
-    Query(req): Query<AuthorizeRequest>,
+    RawQuery(raw): RawQuery,
 ) -> Response {
     let mut host = host.lock().await;
-    if host.resumable {
-        return transport::begin(&mut host, &headers, req).await;
-    }
-    if !transport::own_host(&headers, &host.config.issuer)
+    if !transport::own_host(&headers, &host.issuer)
         || !transport::exact_header(
             &headers,
             header::HeaderName::from_static("sec-fetch-site"),
@@ -385,58 +259,106 @@ async fn authorization<A: SyntheticAuthentication>(
     {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let Ok(req) = AuthorizationQuery::parse(raw.as_deref().unwrap_or("").as_bytes()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if !host
+        .app
+        .client(req.client())
+        .is_some_and(|client| req.validate_client(client).is_ok())
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    if host.resumable {
+        return transport::begin(&mut host, &headers, req).await;
+    }
     let Host {
         app,
-        config,
-        store,
+        engine,
         trace,
         correlation,
         ..
     } = &mut *host;
     let operation = trace.as_ref().map_or(0, PreviewTrace::operation);
-    match observe(
-        trace.clone(),
-        operation,
-        authorize(app, req, config, store.as_mut()),
-    )
-    .await
-    {
-        Ok(AuthorizeOutcome::Redirect(url)) => {
+    match observe(trace.clone(), operation, authorize(app, req, engine)).await {
+        Ok(url) => {
             if operation != 0 {
-                correlation.issued(
-                    &url,
-                    operation,
-                    Duration::from_secs(config.authorization_code_ttl_secs.max(0) as u64),
-                );
+                correlation.issued(&url, operation, CODE_TTL);
             }
             Redirect::to(&url).into_response()
         }
-        _ => StatusCode::BAD_REQUEST.into_response(),
+        Err(_) => StatusCode::BAD_REQUEST.into_response(),
     }
+}
+
+fn token_response(result: Result<serde_json::Value, EngineError>) -> Response {
+    let mut res = match result {
+        Ok(document) => Json(document).into_response(),
+        Err(error) => {
+            let code = if error == EngineError::InvalidRequest {
+                "invalid_request"
+            } else {
+                "invalid_grant"
+            };
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": code})),
+            )
+                .into_response()
+        }
+    };
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    res.headers_mut()
+        .insert(header::PRAGMA, "no-cache".parse().unwrap());
+    res
 }
 
 async fn token<A: SyntheticAuthentication>(
     State(host): State<Shared<A>>,
-    Form(req): Form<TokenRequest>,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
 ) -> Response {
     let mut host = host.lock().await;
+    let content_types = headers.get_all(header::CONTENT_TYPE);
+    let mut types = content_types.iter();
+    let is_form = types
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value.eq_ignore_ascii_case("application/x-www-form-urlencoded")
+                || value.eq_ignore_ascii_case("application/x-www-form-urlencoded;charset=UTF-8")
+                || value.eq_ignore_ascii_case("application/x-www-form-urlencoded; charset=UTF-8")
+        })
+        && types.next().is_none();
+    if !transport::own_host(&headers, &host.issuer)
+        || !is_form
+        || headers.contains_key(header::AUTHORIZATION)
+    {
+        return token_response(Err(EngineError::InvalidRequest));
+    }
+    let req = match parse_token_form(&body) {
+        Ok(req) => req,
+        Err(error) => return token_response(Err(error)),
+    };
     let Host {
-        config,
-        store,
-        tokens,
+        engine,
         trace,
         correlation,
         ..
     } = &mut *host;
     let operation = trace.as_ref().map_or(0, PreviewTrace::operation);
-    let key = if operation != 0 && req.grant_type == "authorization_code" {
-        req.code.as_deref().and_then(fingerprint)
+    let key = if operation != 0 {
+        fingerprint(req.code().expose())
     } else {
         None
     };
     let result = observe(trace.clone(), operation, async {
         let started = Instant::now();
-        let result = handle_token(req, None, config, store.as_mut(), tokens).await;
+        let result = match engine.exchange(req).await {
+            Ok(tokens) => token_document(&tokens),
+            Err(error) => Err(error),
+        };
         record(
             PreviewStep::TokenExchange,
             if result.is_ok() {
@@ -456,15 +378,7 @@ async fn token<A: SyntheticAuthentication>(
     {
         trace.link_successful_exchange(authorization, operation);
     }
-    let mut res = match result {
-        Ok(tokens) => Json(tokens).into_response(),
-        Err(err) => (StatusCode::BAD_REQUEST, Json(err)).into_response(),
-    };
-    res.headers_mut()
-        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-    res.headers_mut()
-        .insert(header::PRAGMA, "no-cache".parse().unwrap());
-    res
+    token_response(result)
 }
 
 async fn page<A: SyntheticAuthentication>(State(host): State<Shared<A>>) -> Response {
@@ -488,8 +402,7 @@ pub(crate) async fn router<A: SyntheticAuthentication + 'static>(
     issuer: &str,
     resumable: bool,
 ) -> Router {
-    let (config, store, tokens) = engine_at(&app, issuer).await;
-    host_router(app, config, store, tokens, resumable, None)
+    router_with_provider(app, issuer, resumable, DemoGrantEnrichment).await
 }
 
 pub(crate) async fn router_with_provider<
@@ -501,8 +414,8 @@ pub(crate) async fn router_with_provider<
     resumable: bool,
     provider: E,
 ) -> Router {
-    let (config, store, tokens) = engine_at_with_provider(&app, issuer, provider).await;
-    host_router(app, config, store, tokens, resumable, None)
+    let engine = guarded_engine_at(&app, issuer, provider).await;
+    host_router(app, issuer, engine, resumable, None)
 }
 
 pub(crate) async fn router_with_trace<
@@ -518,23 +431,21 @@ pub(crate) async fn router_with_trace<
     if trace.is_none() {
         return router_with_provider(app, issuer, resumable, provider).await;
     }
-    let (config, store, tokens) = engine_at_with_provider(&app, issuer, provider).await;
-    host_router(app, config, store, tokens, resumable, trace)
+    let engine = guarded_engine_at(&app, issuer, provider).await;
+    host_router(app, issuer, engine, resumable, trace)
 }
 
 fn host_router<A: SyntheticAuthentication + 'static>(
     app: LocalApplication<A>,
-    config: OpConfig,
-    store: Box<dyn OpStore>,
-    tokens: TokenManager,
+    issuer: &str,
+    engine: LocalEngine,
     resumable: bool,
     trace: Option<PreviewTrace>,
 ) -> Router {
     let host = Arc::new(Mutex::new(Host {
         app,
-        config,
-        store,
-        tokens,
+        issuer: issuer.to_owned(),
+        engine,
         resumable,
         trace,
         correlation: Correlation::default(),
@@ -547,7 +458,10 @@ fn host_router<A: SyntheticAuthentication + 'static>(
         .route("/.well-known/openid-configuration", get(discovery::<A>))
         .route("/jwks.json", get(jwks::<A>))
         .route("/authorize", get(authorization::<A>))
-        .route("/token", post(token::<A>))
+        .route(
+            "/token",
+            post(token::<A>).layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
         .route(
             "/continue",
             post(transport::resume::<A>).layer(axum::extract::DefaultBodyLimit::max(1024)),

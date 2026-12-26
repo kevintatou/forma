@@ -6,6 +6,7 @@ on:
       - '.github/workflows/native-authkestra-bridge.yml'
       - 'scripts/smoke_experimental_oidc.py'
       - 'crates/forma/**'
+      - 'crates/forma-authkestra/**'
   workflow_dispatch:
 permissions:
   contents: read

@@ -26,8 +26,10 @@ a public-only RS256 JWKS and token responses without native engine objects.
 Tests independently verify tokens using the published key and metadata and
 refuse noncanonical issuer origins and unsupported response metadata.
 
-Not provided here: HTTP listener/route integration or expired-code tests. The
-generated app still uses the isolated
-`experiments/dependencies/authkestra-native` bridge.
+The isolated `experiments/dependencies/authkestra-native` HTTP host now
+delegates request translation, discovery, JWKS and issuance to this adapter
+rather than the engine's native handlers. Its developer entry point and local
+browser fixture remain unchanged. The generated-project browser smoke must
+pass before claiming release-path verification.
 
 Tests need `openssl` for a throwaway key: `cargo test --locked -p forma-authkestra`.

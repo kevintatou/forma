@@ -1,11 +1,9 @@
 //! Handler-level experiment: suspend an OIDC request before engine issuance.
 //! No HTTP continuation tokens, cookies, durable storage, or real identity.
 use super::{
-    AuthorizeOutcome, AuthorizeRequest, ClientId, HashMap, LocalApplication, LocalClient, OpConfig,
-    OpStore, PreviewOutcome, PreviewStep, SyntheticAuthentication, SyntheticIdentity, record,
+    AuthorizationQuery, LocalApplication, LocalClient, LocalEngine, PreviewOutcome, PreviewStep,
+    SyntheticAuthentication, SyntheticIdentity, record,
 };
-use authkestra_engine::auth::state::Identity;
-use authkestra_op::handlers::handle_authorize;
 use forma::{
     JourneyBinding, JourneyError, JourneyProgress, JourneyTicket, ProviderProgress,
     SyntheticExternalProvider, SyntheticJourney, SyntheticJourneyStore,
@@ -52,7 +50,7 @@ impl SyntheticExternalProvider for MockExternal {
 // Private, server-owned request envelope. A resume never accepts a new
 // client ID, redirect, scope, nonce, state, PKCE challenge or subject.
 pub(crate) struct PendingGrant {
-    request: Option<AuthorizeRequest>,
+    request: Option<AuthorizationQuery>,
     journey: SyntheticJourney<MockExternal>,
     binding: JourneyBinding,
     ticket: JourneyTicket,
@@ -60,7 +58,7 @@ pub(crate) struct PendingGrant {
 
 pub(crate) enum Progress {
     Waiting,
-    Engine(AuthorizeOutcome),
+    Redirect(String),
 }
 
 impl PendingGrant {
@@ -70,18 +68,17 @@ impl PendingGrant {
 
     pub(crate) async fn begin<A: SyntheticAuthentication>(
         app: &LocalApplication<A>,
-        request: AuthorizeRequest,
+        request: AuthorizationQuery,
         provider: MockExternal,
         store: SyntheticJourneyStore<bool>,
     ) -> Result<Self, JourneyError> {
-        let id =
-            ClientId::new(request.client_id.clone()).map_err(|_| JourneyError::BindingMismatch)?;
-        let client = app.client(&id).ok_or(JourneyError::BindingMismatch)?;
-        if client.redirect().as_str() != request.redirect_uri {
-            return Err(JourneyError::BindingMismatch);
-        }
-        // Only local registration is checked here. Full protocol validation
-        // belongs to the engine at dispatch; no preflight API is assumed.
+        let client = app
+            .client(request.client())
+            .ok_or(JourneyError::BindingMismatch)?;
+        request
+            .validate_client(client)
+            .map_err(|_| JourneyError::BindingMismatch)?;
+        // The strictly parsed envelope is retained unchanged until dispatch.
         let journey = SyntheticJourney::new(
             provider,
             client.clone(),
@@ -102,8 +99,7 @@ impl PendingGrant {
     pub(crate) async fn resume(
         &mut self,
         candidate: &JourneyTicket,
-        config: &OpConfig,
-        store: &mut dyn OpStore,
+        engine: &LocalEngine,
     ) -> Result<Progress, JourneyError> {
         if self.request.is_none() {
             return Err(JourneyError::UnknownCheckpoint);
@@ -128,25 +124,20 @@ impl PendingGrant {
                 // Consume the original envelope before handing identity
                 // to the engine. A failed dispatch is not retryable.
                 let request = self.request.take().ok_or(JourneyError::UnknownCheckpoint)?;
-                let identity = Identity {
-                    provider_id: "forma-synthetic-external".into(),
-                    external_id: user.subject().into(),
-                    email: None,
-                    username: None,
-                    attributes: HashMap::new(),
-                };
                 let started = Instant::now();
-                let outcome = handle_authorize(request, identity, config, store).await;
+                let outcome = request.authorize(engine, user).await;
                 record(
                     PreviewStep::AuthorizationRedirect,
-                    if matches!(outcome, AuthorizeOutcome::Redirect(_)) {
+                    if outcome.is_ok() {
                         PreviewOutcome::Returned
                     } else {
                         PreviewOutcome::Rejected
                     },
                     started,
                 );
-                Ok(Progress::Engine(outcome))
+                outcome
+                    .map(Progress::Redirect)
+                    .map_err(|_| JourneyError::ProviderFailure)
             }
         }
     }

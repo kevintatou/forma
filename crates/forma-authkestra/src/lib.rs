@@ -113,12 +113,29 @@ impl AuthkestraEngine {
         client: &LocalClient,
         provider: E,
     ) -> Result<Self, EngineError> {
+        Self::new_with_enrichment_observer(issuer, private_key_pem, client, provider, |_, _| {})
+            .await
+    }
+
+    /// The local host can observe the entire enrichment policy outcome, not
+    /// the claims or token values. The callback runs after projection.
+    pub async fn new_with_enrichment_observer<E, O>(
+        issuer: &str,
+        private_key_pem: &[u8],
+        client: &LocalClient,
+        provider: E,
+        observer: O,
+    ) -> Result<Self, EngineError>
+    where
+        E: SyntheticGrantEnrichment + 'static,
+        O: Fn(bool, Duration) + Send + Sync + 'static,
+    {
         let clients = [(
             client.id().as_str(),
             client.redirect().as_str(),
             client.scopes(),
         )];
-        let hook = enrichment::grant_hook(client.clone(), provider);
+        let hook = enrichment::grant_hook(client.clone(), provider, observer);
         Self::new_inner(issuer, private_key_pem, &clients, Some(hook)).await
     }
 
