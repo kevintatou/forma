@@ -5,6 +5,7 @@
 
 mod claims;
 mod engine;
+mod extension;
 mod flow;
 mod journey;
 mod local;
@@ -18,6 +19,10 @@ pub use engine::{
     AuthorizationCode, AuthorizationRequest, BearerTokenMetadata, Capability, CodeExchange,
     EngineError, GuardedEngine, IssuedTokens, Nonce, OidcMetadata, PkceChallenge, PkceVerifier,
     ProtocolEngine, Rs256PublicKey,
+};
+pub use extension::{
+    ExtensionBudget, ExtensionCapabilities, ExtensionError, ExtensionStop, SyntheticExtension,
+    SyntheticExtensionCheck, SyntheticExtensionContext, execute_synthetic_extension,
 };
 pub use flow::{SyntheticCheck, SyntheticFlow};
 pub use journey::{
