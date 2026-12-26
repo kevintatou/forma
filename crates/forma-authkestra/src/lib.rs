@@ -340,6 +340,7 @@ impl ProtocolEngine for AuthkestraEngine {
             .map(local_scope)
             .collect::<Result<Vec<_>, _>>()?;
         let metadata = BearerTokenMetadata::new(expires_in, granted_scopes)?;
-        Ok(IssuedTokens::new(response.access_token, response.id_token).with_bearer_metadata(metadata))
+        Ok(IssuedTokens::new(response.access_token, response.id_token)
+            .with_bearer_metadata(metadata))
     }
 }

@@ -548,7 +548,9 @@ async fn oidc_wire_documents_describe_and_verify_the_actual_signed_tokens() {
             decode_header(access).unwrap().kid.as_deref(),
             key["kid"].as_str()
         );
-        let claims = decode::<Value>(access, &decoder, &validation).unwrap().claims;
+        let claims = decode::<Value>(access, &decoder, &validation)
+            .unwrap()
+            .claims;
         assert_eq!(
             claims["exp"].as_u64().unwrap() - claims["iat"].as_u64().unwrap(),
             response["expires_in"].as_u64().unwrap()

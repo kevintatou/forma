@@ -263,7 +263,9 @@ fn oidc_metadata<E: ProtocolEngine>(engine: &GuardedEngine<E>) -> Check {
         || metadata.authorization_endpoint.is_empty()
         || metadata.token_endpoint.is_empty()
         || metadata.jwks_uri.is_empty()
-        || !metadata.scopes_supported.contains(&forma::LocalScope::OpenId)
+        || !metadata
+            .scopes_supported
+            .contains(&forma::LocalScope::OpenId)
         || metadata.signing_key.kid.is_empty()
         || metadata.signing_key.modulus.is_empty()
         || metadata.signing_key.exponent.is_empty()
