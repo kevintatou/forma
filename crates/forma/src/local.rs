@@ -1,3 +1,4 @@
+use crate::JourneyError;
 use crate::{SyntheticClaimEnrichment, SyntheticEnrichedIdentity};
 use std::{collections::BTreeMap, error::Error, fmt, future::Future, net::SocketAddr};
 
@@ -246,6 +247,16 @@ pub trait SyntheticAuthentication: Send + Sync {
     ) -> impl Future<Output = Result<SyntheticIdentity, LocalError>> + Send;
 }
 
+/// A sign-in method the developer declares to be at least as strong as the
+/// external provider it can stand in for. Forma cannot verify that claim.
+pub struct EquivalentAlternative<A>(A);
+
+impl<A: SyntheticAuthentication> EquivalentAlternative<A> {
+    pub fn declare_equally_strong(authentication: A) -> Self {
+        Self(authentication)
+    }
+}
+
 /// A developer-owned local preview application and immutable registrations.
 ///
 /// Registration is explicit, with no configuration file or external services.
@@ -310,6 +321,42 @@ impl<A: SyntheticAuthentication> LocalApplication<A> {
             .authenticate(SyntheticContext {
                 client,
                 observation,
+                reason: None,
+            })
+            .await
+    }
+
+    /// Offer another sign-in method after an external-provider outage.
+    ///
+    /// Only [`JourneyError::ProviderFailure`] (the provider is down) and
+    /// [`JourneyError::Expired`] (it timed out) permit this. A rejection and
+    /// every other error deny without invoking the alternative. The usual
+    /// client and redirect checks apply. Checks composed into the primary
+    /// flow are not run: compose what you require into the alternative.
+    ///
+    /// The caller must pass the error its own journey returned.
+    pub async fn authenticate_equivalent_alternative<B: SyntheticAuthentication>(
+        &self,
+        outage: JourneyError,
+        alternative: &EquivalentAlternative<B>,
+        client: &ClientId,
+        redirect: &str,
+    ) -> Result<SyntheticIdentity, LocalError> {
+        if !matches!(
+            outage,
+            JourneyError::ProviderFailure | JourneyError::Expired
+        ) {
+            return Err(LocalError::AuthenticationDenied);
+        }
+        let client = self.client(client).ok_or(LocalError::UnknownClient)?;
+        if client.redirect().as_str() != redirect {
+            return Err(LocalError::RedirectMismatch);
+        }
+        alternative
+            .0
+            .authenticate(SyntheticContext {
+                client,
+                observation: None,
                 reason: None,
             })
             .await

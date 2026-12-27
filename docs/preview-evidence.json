@@ -185,5 +185,19 @@
       "extreme_clock_advance_expires_instead_of_wrapping"
     ],
     "limits": "Generic mock, not BankID or Freja behavior; controlled time covers journey checkpoints only, not tokens or extension deadlines; no authorized alternative method."
+  },
+  {
+    "id": "PREVIEW-13",
+    "title": "Alternative sign-in only after outage or timeout",
+    "requirements": [
+      "FOR-19-003"
+    ],
+    "suite": "simulation_contract",
+    "tests": [
+      "outage_or_timeout_permits_the_declared_alternative",
+      "rejection_and_other_errors_never_reach_the_alternative",
+      "alternative_still_requires_the_registered_redirect"
+    ],
+    "limits": "Developer declares equal strength and passes the journey error; Forma verifies neither. SDK only, not wired into the OIDC host."
   }
 ]

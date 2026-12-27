@@ -34,8 +34,8 @@ pub use journey::{
 pub use mock_eid::{MockEid, MockEidOutcome};
 
 pub use local::{
-    ClientId, LocalApplication, LocalClient, LocalError, LocalScope, LoopbackRedirect,
-    SyntheticAuthentication, SyntheticContext, SyntheticIdentity,
+    ClientId, EquivalentAlternative, LocalApplication, LocalClient, LocalError, LocalScope,
+    LoopbackRedirect, SyntheticAuthentication, SyntheticContext, SyntheticIdentity,
 };
 
 pub use policy::{

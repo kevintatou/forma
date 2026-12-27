@@ -17,3 +17,11 @@ chosen number of pending polls). `SyntheticJourneyStore::with_clock` takes a
 `SyntheticClock` that tests move forward to expire a journey without sleeping.
 It cannot move backwards. The mock verifies nothing and is not BankID or Freja.
 See `crates/forma/tests/simulation_contract.rs`.
+
+## Alternative method after an outage
+
+`authenticate_equivalent_alternative` runs another method only for
+`ProviderFailure` or `Expired`, never after a rejection. The developer declares
+it equally strong with `EquivalentAlternative::declare_equally_strong`; Forma
+cannot check that. Primary-flow checks do not carry over. Expiry also covers a
+user who never answered, so the alternative must really be as strong.
