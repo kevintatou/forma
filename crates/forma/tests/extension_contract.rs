@@ -290,7 +290,7 @@ fn package<const V: u32>() -> Result<(), forma::IncompatibleContract> {
         Packaged::<V>,
         ExtensionCapabilities::none(),
         budget(),
-        |_| std::future::pending(),
+        |_: std::time::Instant| std::future::pending::<ExtensionStop>(),
     )
     .map(|_| ())
 }
