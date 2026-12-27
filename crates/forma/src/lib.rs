@@ -22,7 +22,8 @@ pub use engine::{
     ProtocolEngine, Rs256PublicKey,
 };
 pub use extension::{
-    ExtensionBudget, ExtensionCapabilities, ExtensionError, ExtensionStop, SyntheticExtension,
+    EXTENSION_CONTRACT_VERSION, ExtensionBudget, ExtensionCapabilities, ExtensionError,
+    ExtensionStop, IncompatibleContract, PackagedExtension, SyntheticExtension,
     SyntheticExtensionCheck, SyntheticExtensionContext, execute_synthetic_extension,
 };
 pub use flow::{SyntheticCheck, SyntheticFlow};

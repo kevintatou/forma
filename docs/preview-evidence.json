@@ -212,5 +212,17 @@
       "successful_or_empty_runs_produce_no_test"
     ],
     "limits": "Latest failed mock-external journey only; replays SDK journey behavior with a mock, not application sign-in code; refusal and provider error are not distinguished."
+  },
+  {
+    "id": "PREVIEW-15",
+    "title": "Packaged extensions declare a contract version",
+    "requirements": [
+      "FOR-09-002"
+    ],
+    "suite": "extension_contract",
+    "tests": [
+      "packaged_extension_must_target_this_contract"
+    ],
+    "limits": "Version is self-declared by trusted Rust crates; no sandbox, and no sample published package."
   }
 ]

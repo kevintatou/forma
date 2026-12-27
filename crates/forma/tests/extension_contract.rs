@@ -272,3 +272,38 @@ fn invalid_budget_is_rejected() {
         ));
     }
 }
+
+struct Packaged<const V: u32>;
+
+impl<const V: u32> SyntheticExtension for Packaged<V> {
+    async fn execute(&self, _: SyntheticExtensionContext<'_>) -> Result<(), ExtensionError> {
+        Ok(())
+    }
+}
+
+impl<const V: u32> forma::PackagedExtension for Packaged<V> {
+    const CONTRACT_VERSION: u32 = V;
+}
+
+fn package<const V: u32>() -> Result<(), forma::IncompatibleContract> {
+    SyntheticExtensionCheck::packaged(
+        Packaged::<V>,
+        ExtensionCapabilities::none(),
+        budget(),
+        |_: std::time::Instant| std::future::pending::<ExtensionStop>(),
+    )
+    .map(|_| ())
+}
+
+#[test]
+fn packaged_extension_must_target_this_contract() {
+    const CURRENT: u32 = forma::EXTENSION_CONTRACT_VERSION;
+    assert_eq!(package::<CURRENT>(), Ok(()));
+    for declared in [0, CURRENT + 1] {
+        let result = match declared {
+            0 => package::<0>(),
+            _ => package::<{ CURRENT + 1 }>(),
+        };
+        assert_eq!(result, Err(forma::IncompatibleContract { declared }));
+    }
+}
