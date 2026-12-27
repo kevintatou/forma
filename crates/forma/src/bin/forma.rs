@@ -14,6 +14,7 @@ const HELP: &str = "Forma source preview (synthetic identities only)\n\
     forma dev [--mock-external]\n\
     forma test\n\
     forma inspect [--ui [--watch] [--no-open]]\n\
+    forma inspect --regression\n\
     Run dev, test and inspect from the generated project directory.";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -407,6 +408,14 @@ fn run(args: &[String]) -> Result<()> {
                     live.refresh()?;
                 }
             }
+        }
+        [command, flag] if command == "inspect" && flag == "--regression" => {
+            let project = env::current_dir()?;
+            if !project.join(".forma-experimental-oidc").is_file() {
+                return Err("replay requires a generated experimental OIDC project".into());
+            }
+            let path = forma::preview_inspector::regression_test(&project)?;
+            println!("{}\nRun it with: forma test", path.display());
         }
         [command, flag] if command == "dev" && flag == "--mock-external" => {
             let project = env::current_dir()?;

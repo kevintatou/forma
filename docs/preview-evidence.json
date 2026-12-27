@@ -199,5 +199,18 @@
       "alternative_still_requires_the_registered_redirect"
     ],
     "limits": "Developer declares equal strength and passes the journey error; Forma verifies neither. SDK only, not wired into the OIDC host."
+  },
+  {
+    "id": "PREVIEW-14",
+    "title": "Regression test from a recorded failed mock journey",
+    "requirements": [
+      "FOR-20-005"
+    ],
+    "suite": "replay_contract",
+    "tests": [
+      "generated_source_matches_the_compiled_fixtures",
+      "successful_or_empty_runs_produce_no_test"
+    ],
+    "limits": "Latest failed mock-external journey only; replays SDK journey behavior with a mock, not application sign-in code; refusal and provider error are not distinguished."
   }
 ]

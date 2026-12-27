@@ -178,3 +178,11 @@ The generated app includes a required synthetic subject check and a conditional
 additional synthetic check. Edit REQUIRE_ADDITIONAL_CHECK from false to true
 and restart to see the not-required branch change to executed. This is a
 synthetic demonstration, not a real extra authentication factor.
+
+## Test from a failed mock journey
+
+After a cancelled, expired or rejected sign-in under `forma dev --mock-external`,
+`forma inspect --regression` writes `tests/replay_operation_N.rs` in the
+project; `forma test` runs it. It never overwrites. The file holds only the
+failure kind and poll count, and replays them against `MockEid`. It does not run
+your sign-in code, so it guards journey behavior rather than your rules.

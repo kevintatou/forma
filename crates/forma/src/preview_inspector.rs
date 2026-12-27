@@ -11,6 +11,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+mod replay;
+pub use replay::{regression_source, regression_test};
+
 const MAX_EVENTS: usize = 256;
 const MAX_FILE_BYTES: u64 = 32_768;
 
