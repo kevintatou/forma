@@ -9,6 +9,7 @@ mod extension;
 mod flow;
 mod journey;
 mod local;
+mod mock_eid;
 mod policy;
 
 pub use claims::{
@@ -26,9 +27,11 @@ pub use extension::{
 };
 pub use flow::{SyntheticCheck, SyntheticFlow};
 pub use journey::{
-    JourneyBinding, JourneyError, JourneyProgress, JourneyTicket, ProviderProgress,
+    JourneyBinding, JourneyError, JourneyProgress, JourneyTicket, ProviderProgress, SyntheticClock,
     SyntheticExternalProvider, SyntheticJourney, SyntheticJourneyStore,
 };
+
+pub use mock_eid::{MockEid, MockEidOutcome};
 
 pub use local::{
     ClientId, LocalApplication, LocalClient, LocalError, LocalScope, LoopbackRedirect,

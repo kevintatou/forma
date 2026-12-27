@@ -9,3 +9,11 @@ This deliberately uses an in-memory store with 128 pending records and a TTL of 
 Next: define a persistence/transaction port with serialized, versioned and bounded checkpoint state; use SQLite for the durable spike and test actual process restart. Add transport-bound opaque handles using established randomness, trusted session binding, provider-side cancellation/timeouts, per-client capacity and expiration cleanup. Integrate with the OIDC journey only after the security boundaries are tested. Do not resume arbitrary Rust stacks or introduce a new DSL/workflow engine.
 
 Verify with `cargo test --locked -p forma --test journey_contract`. Ten test cases cover repeated waiting and runtime reconstruction, mismatch of binding/client/redirect/version/store, cancellation, expiry, concurrent duplicate resumption, provider failure, dropped in-flight future store bounds, and capacity reservation across pending provider calls.
+
+## Testing without a server
+
+`MockEid` is a scripted provider (approve, reject, fail or unavailable, after a
+chosen number of pending polls). `SyntheticJourneyStore::with_clock` takes a
+`SyntheticClock` that tests move forward to expire a journey without sleeping.
+It cannot move backwards. The mock verifies nothing and is not BankID or Freja.
+See `crates/forma/tests/simulation_contract.rs`.

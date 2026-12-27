@@ -94,6 +94,33 @@ pub trait SyntheticExternalProvider: Send + Sync {
     ) -> impl Future<Output = Result<ProviderProgress, JourneyError>> + Send;
 }
 
+/// Controllable time for deterministic journey tests. Starts at real
+/// monotonic time and can only be moved forward, so it can expire a checkpoint
+/// early but never extend its lifetime. Clones share the same offset.
+#[derive(Clone, Default)]
+pub struct SyntheticClock(Arc<Mutex<Duration>>);
+
+impl SyntheticClock {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Move time forward for every store using this clock.
+    pub fn advance(&self, by: Duration) {
+        let mut offset = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *offset = offset.saturating_add(by);
+    }
+
+    fn now(&self) -> Instant {
+        let offset = *self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        // An unrepresentable offset saturates far in the future, never back.
+        now.checked_add(offset)
+            .or_else(|| now.checked_add(Duration::from_secs(u32::MAX.into())))
+            .unwrap_or(now)
+    }
+}
+
 struct Record<C> {
     binding: JourneyBinding,
     client: LocalClient,
@@ -113,6 +140,7 @@ struct Entries<C> {
 pub struct SyntheticJourneyStore<C> {
     owner: Arc<()>,
     entries: Arc<Mutex<Entries<C>>>,
+    clock: SyntheticClock,
 }
 
 impl<C> Clone for SyntheticJourneyStore<C> {
@@ -120,6 +148,7 @@ impl<C> Clone for SyntheticJourneyStore<C> {
         Self {
             owner: self.owner.clone(),
             entries: self.entries.clone(),
+            clock: self.clock.clone(),
         }
     }
 }
@@ -133,6 +162,7 @@ impl<C> Default for SyntheticJourneyStore<C> {
                 in_flight: 0,
                 records: BTreeMap::new(),
             })),
+            clock: SyntheticClock::new(),
         }
     }
 }
@@ -142,6 +172,14 @@ impl<C> SyntheticJourneyStore<C> {
         Self::default()
     }
 
+    /// Use a caller-controlled clock, for deterministic expiry tests.
+    pub fn with_clock(clock: SyntheticClock) -> Self {
+        Self {
+            clock,
+            ..Self::default()
+        }
+    }
+
     // Reserve capacity before invoking application code. The guard releases
     // the slot on all exits, including cancellation of an async future.
     fn reserve(&self) -> Result<Reservation<C>, JourneyError> {
@@ -149,7 +187,7 @@ impl<C> SyntheticJourneyStore<C> {
             .entries
             .lock()
             .map_err(|_| JourneyError::StateUnavailable)?;
-        let now = Instant::now();
+        let now = self.clock.now();
         entries.records.retain(|_, record| record.expires > now);
         if entries.records.len() + entries.in_flight >= MAX_PENDING {
             return Err(JourneyError::Capacity);
@@ -185,7 +223,7 @@ impl<C> SyntheticJourneyStore<C> {
         if !Arc::ptr_eq(&record.binding.0, &binding.0) || &record.client != client {
             return Err(JourneyError::BindingMismatch);
         }
-        if record.expires <= Instant::now() {
+        if record.expires <= self.clock.now() {
             entries.records.remove(&ticket.id);
             return Err(JourneyError::Expired);
         }
@@ -221,7 +259,7 @@ impl<C> Reservation<C> {
             .entries
             .lock()
             .map_err(|_| JourneyError::StateUnavailable)?;
-        if record.expires <= Instant::now() {
+        if record.expires <= self.store.clock.now() {
             return Err(JourneyError::Expired);
         }
         let id = entries.next;
@@ -280,7 +318,10 @@ impl<P: SyntheticExternalProvider> SyntheticJourney<P> {
 
     /// The initial wait is represented by one typed, server-side checkpoint.
     pub async fn start(&self, binding: &JourneyBinding) -> Result<JourneyTicket, JourneyError> {
-        let expires = Instant::now()
+        let expires = self
+            .store
+            .clock
+            .now()
             .checked_add(self.ttl)
             .ok_or(JourneyError::InvalidTimeout)?;
         let slot = self.store.reserve()?;
@@ -309,7 +350,7 @@ impl<P: SyntheticExternalProvider> SyntheticJourney<P> {
             .provider
             .poll(&self.client, &mut record.checkpoint)
             .await?;
-        if record.expires <= Instant::now() {
+        if record.expires <= self.store.clock.now() {
             return Err(JourneyError::Expired);
         }
         match result {
