@@ -168,5 +168,22 @@
       "explanation_never_contradicts_the_enforced_result_or_leaks_between_stages"
     ],
     "limits": "Built-in checks inside an observed local flow only; fixed codes, no claim-content explanations, production telemetry or access control beyond private files."
+  },
+  {
+    "id": "PREVIEW-12",
+    "title": "Scripted mock e-ID and controlled journey time",
+    "requirements": [
+      "FOR-19-001",
+      "FOR-19-002",
+      "FOR-19-005"
+    ],
+    "suite": "simulation_contract",
+    "tests": [
+      "mock_approval_waits_the_scripted_number_of_polls",
+      "mock_rejection_and_failures_never_return_identity",
+      "advanced_clock_expires_a_waiting_journey_deterministically",
+      "extreme_clock_advance_expires_instead_of_wrapping"
+    ],
+    "limits": "Generic mock, not BankID or Freja behavior; controlled time covers journey checkpoints only, not tokens or extension deadlines; no authorized alternative method."
   }
 ]
