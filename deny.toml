@@ -27,6 +27,14 @@ confidence-threshold = 0.9
 # https://spdx.org/licenses/CDLA-Permissive-2.0.html
 exceptions = [
   { crate = "webpki-root-certs@1.0.12", allow = ["CDLA-Permissive-2.0"] },
+  # Owner-approved 2026-12-27 for the optional forma-cedar adapter (#86), via
+  # cedar-policy. Permissive; retain notices in any binary distribution.
+  # Re-review on version change.
+  # https://spdx.org/licenses/Zlib.html
+  # https://spdx.org/licenses/LLVM-exception.html
+  { crate = "foldhash@0.1.5", allow = ["Zlib"] },
+  { crate = "foldhash@0.2.0", allow = ["Zlib"] },
+  { crate = "ar_archive_writer@0.5.5", allow = ["Apache-2.0 WITH LLVM-exception"] },
 ]
 
 [bans]
