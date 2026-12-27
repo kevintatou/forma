@@ -18,6 +18,7 @@ h1 span{color:var(--violet)}
 h2{font-size:32px;letter-spacing:-.04em;font-weight:500;margin:0 0 24px}
 pre{background:#17141d;color:#f6f2fc;border-radius:16px;padding:24px;overflow-x:auto;font:14px/2 ui-monospace,SFMono-Regular,Consolas,monospace;margin:0}
 .note{font-size:13px;line-height:1.7;color:var(--muted)}
+.edit p{line-height:1.7;color:var(--muted)}
 .points{display:grid;grid-template-columns:repeat(3,1fr);gap:28px}
 .points div{border-top:1px solid var(--line)}
 h3{font-size:19px;font-weight:500;margin:20px 0 8px}
