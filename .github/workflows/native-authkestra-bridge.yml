@@ -1,12 +1,7 @@
 name: Native Authkestra bridge experiment
 on:
+  # No path filter: native-bridge is a required check and must always report.
   pull_request:
-    paths:
-      - 'experiments/dependencies/authkestra-native/**'
-      - '.github/workflows/native-authkestra-bridge.yml'
-      - 'scripts/smoke_experimental_oidc.py'
-      - 'crates/forma/**'
-      - 'crates/forma-authkestra/**'
   workflow_dispatch:
 permissions:
   contents: read

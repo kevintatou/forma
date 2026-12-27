@@ -15,12 +15,12 @@ requirement set is complete.
 | Dependency advisories, licenses, sources | `dependencies` (`cargo deny`) | yes |
 | Requirement IDs and evidence validators; no committed keys or tokens | `progress` | yes |
 | OpenSpec strict validation | `openspec` | no |
-| Cold install to verified browser sign-in within 300 s; claim edit; policy denial; mock resume; Inspector redaction | `native-bridge` (`smoke_experimental_oidc.py --clean-install`) | no |
+| Cold install to verified browser sign-in within 300 s; claim edit; policy denial; mock resume; Inspector redaction | `native-bridge` (`smoke_experimental_oidc.py --clean-install`) | yes |
 | HTTP host, PKCE, replay, expiry and enrichment negatives | `native-bridge` tests, workspace tests | partly |
 
-`native-bridge` runs only when its listed paths change. Before tagging, run it
-manually on the exact candidate revision (`workflow_dispatch`) and do not tag
-unless it and every check above are green.
+`native-bridge` runs on every pull request. Before tagging, also run it manually
+on the exact candidate revision (`workflow_dispatch`) and do not tag unless it
+and every check above are green.
 
 ## Before any release (owner)
 
