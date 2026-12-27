@@ -1,0 +1,92 @@
+name: Authkestra 0.17.0 evaluation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/authkestra-official-017.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: authkestra-official-017-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  official-adapter:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Evaluate exact official release in isolated adapter fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          cp -a experiments/dependencies/authkestra-adapter experiments/dependencies/authkestra-official-probe
+          cd experiments/dependencies/authkestra-official-probe
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          path = Path("Cargo.toml")
+          text = path.read_text()
+          for crate in ("authkestra-op", "authkestra-engine"):
+              pattern = rf'(?m)^({crate} = \{{ version = ")=0\.16\.1(", git = "[^"]+", rev = "[0-9a-f]+"(.*)\}})$'
+              text, count = re.subn(pattern, lambda m: m[1] + '=0.17.0"' + m[3] + '}', text)
+              assert count == 1, f"unexpected manifest shape: {crate}"
+          path.write_text(text)
+          PY
+          rm Cargo.lock
+          cp Cargo.toml ../../../evidence/Cargo.toml
+          cargo generate-lockfile
+          cp Cargo.lock ../../../evidence/Cargo.lock
+          python3 - <<'PY'
+          import tomllib
+          packages = tomllib.load(open("Cargo.lock", "rb"))["package"]
+          for crate in ("authkestra-engine", "authkestra-op"):
+              assert [(p["version"], p.get("source", "").startswith("registry+")) for p in packages if p["name"] == crate] == [("0.17.0", True)], crate
+          PY
+          if grep -qx 'name = "chrono"' Cargo.lock; then
+            cargo tree --locked -i chrono > ../../../evidence/chrono-paths.txt
+          fi
+          cargo tree --locked -e normal > ../../../evidence/runtime-tree.txt
+          cargo tree --locked -e all > ../../../evidence/full-tree.txt
+      - name: Check official release adapter compilation and conformance
+        shell: bash
+        working-directory: experiments/dependencies/authkestra-official-probe
+        run: |
+          set -euo pipefail
+          cargo clippy --all-targets --locked -- -D warnings 2>&1 | tee ../../../evidence/clippy.log
+          cargo test --locked 2>&1 | tee ../../../evidence/conformance.log
+      - name: Audit official release without fork advisory exceptions
+        if: "!cancelled()"
+        shell: bash
+        working-directory: experiments/dependencies/authkestra-official-probe
+        run: |
+          set -euo pipefail
+          test -f Cargo.lock
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import tomllib
+          policy = Path("../../../deny.toml").read_text()
+          policy, count = re.subn(r"(?ms)^ignore = \[.*?^\]$", "ignore = []", policy)
+          assert count == 1
+          policy, count = re.subn(r'(?m)^allow-git = \[.*\]$', "allow-git = []", policy)
+          assert count == 1
+          parsed = tomllib.loads(policy)
+          assert parsed["advisories"]["ignore"] == []
+          assert parsed["sources"]["allow-git"] == []
+          Path("deny.toml").write_text(policy)
+          PY
+          cp deny.toml ../../../evidence/deny.toml
+          cargo install cargo-deny --version 0.20.2 --locked
+          cargo deny --locked check 2>&1 | tee ../../../evidence/dependency-audit.log
+      - name: Retain evaluation evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: authkestra-0.17.0-official-adapter-evidence
+          path: evidence/
+          retention-days: 14
