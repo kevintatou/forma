@@ -190,6 +190,16 @@ impl SyntheticPolicyContext<'_> {
         &self.facts.action
     }
 
+    /// Every role in the bound facts, for adapters to external engines.
+    pub fn roles(&self) -> impl Iterator<Item = &str> {
+        self.facts.roles.iter().map(String::as_str)
+    }
+
+    /// Every attribute in the bound facts, for adapters to external engines.
+    pub fn attributes(&self) -> impl Iterator<Item = (&str, &PolicyValue)> {
+        self.facts.attributes.iter().map(|(n, v)| (n.as_str(), v))
+    }
+
     pub fn has_role(&self, role: &str) -> bool {
         self.facts.roles.contains(role)
     }

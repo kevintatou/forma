@@ -68,3 +68,19 @@ attribute names, values or the subject.
 
 Verification is limited to the named policy contract tests and required
 synthetic flow enforcement. External-provider conformance remains open. No real identities or production use.
+
+## Cedar adapter (optional)
+
+`forma-cedar` implements the same provider contract with in-process Cedar:
+
+```rust
+let policy = forma_cedar::CedarPolicy::parse(
+    r#"permit (principal, action == Action::"sign-in", resource == Client::"demo")
+       when { principal.roles.contains("member") };"#,
+)?;
+// Use it wherever `NativePolicy` is accepted.
+```
+
+Any Cedar evaluation error denies, including an erroring `forbid` that Cedar
+alone would skip. No schema validation or policy store. A denial is reported
+as `NoApplicablePolicy` whether a rule forbade it or none permitted it.
