@@ -1,0 +1,16 @@
+[package]
+name = "forma-cedar"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Optional Cedar adapter for Forma's synthetic policy contract (not published)"
+publish = false
+
+[dependencies]
+forma = { version = "0.1.0", path = "../forma" }
+cedar-policy = { version = "4.16", default-features = false }
+
+[lints]
+workspace = true
