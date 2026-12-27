@@ -1,12 +1,17 @@
 use forma::{
-    ClientId, JourneyBinding, JourneyError, JourneyProgress, JourneyTicket, LocalClient,
-    LoopbackRedirect, MockEid, MockEidOutcome, SyntheticClock, SyntheticJourney,
+    ClientId, EquivalentAlternative, JourneyBinding, JourneyError, JourneyProgress, JourneyTicket,
+    LocalApplication, LocalClient, LocalError, LoopbackRedirect, MockEid, MockEidOutcome,
+    SyntheticAuthentication, SyntheticClock, SyntheticContext, SyntheticIdentity, SyntheticJourney,
     SyntheticJourneyStore,
 };
 use std::{
     future::Future,
     num::NonZeroU32,
     pin::pin,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     task::{Context, Poll, Waker},
     time::Duration,
 };
@@ -117,5 +122,65 @@ fn extreme_clock_advance_expires_instead_of_wrapping() {
     assert_eq!(
         finish(journey.resume(&ticket, &binding)).err(),
         Some(JourneyError::Expired)
+    );
+}
+
+struct Passkey(Arc<AtomicUsize>);
+
+impl SyntheticAuthentication for Passkey {
+    async fn authenticate(&self, _: SyntheticContext<'_>) -> Result<SyntheticIdentity, LocalError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        SyntheticIdentity::new("synthetic-alternative")
+    }
+}
+
+fn alternative_attempt(error: JourneyError, redirect: &str) -> (Result<(), LocalError>, usize) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let id = ClientId::new("demo").unwrap();
+    let mut app = LocalApplication::new(Passkey(Arc::default()));
+    app.register(LocalClient::new(
+        id.clone(),
+        LoopbackRedirect::new(([127, 0, 0, 1], 8080).into(), "/callback").unwrap(),
+    ))
+    .unwrap();
+    let alternative = EquivalentAlternative::declare_equally_strong(Passkey(calls.clone()));
+    let result =
+        finish(app.authenticate_equivalent_alternative(error, &alternative, &id, redirect))
+            .map(|_| ());
+    (result, calls.load(Ordering::SeqCst))
+}
+
+const CALLBACK: &str = "http://127.0.0.1:8080/callback";
+
+#[test]
+fn outage_or_timeout_permits_the_declared_alternative() {
+    for error in [JourneyError::ProviderFailure, JourneyError::Expired] {
+        assert_eq!(alternative_attempt(error, CALLBACK), (Ok(()), 1));
+    }
+}
+
+#[test]
+fn rejection_and_other_errors_never_reach_the_alternative() {
+    for error in [
+        JourneyError::ProviderDenied,
+        JourneyError::InvalidTimeout,
+        JourneyError::UnknownCheckpoint,
+        JourneyError::BindingMismatch,
+        JourneyError::IncompatibleVersion,
+        JourneyError::Capacity,
+        JourneyError::StateUnavailable,
+    ] {
+        assert_eq!(
+            alternative_attempt(error, CALLBACK),
+            (Err(LocalError::AuthenticationDenied), 0)
+        );
+    }
+}
+
+#[test]
+fn alternative_still_requires_the_registered_redirect() {
+    assert_eq!(
+        alternative_attempt(JourneyError::Expired, "http://127.0.0.1:9/callback"),
+        (Err(LocalError::RedirectMismatch), 0)
     );
 }
