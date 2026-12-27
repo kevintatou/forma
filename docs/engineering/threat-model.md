@@ -41,6 +41,12 @@ Status values: **tested** means an automated test exercises it today; **planned*
 | T13 | Development keys used in production | Dev keys generated per run, labeled, never committed. | tested (`tests/test_no_committed_secrets.py` in the progress check; keys generated per run) |
 | T14 | Dependency compromise or known-vulnerable engine | Pinned versions and fork commit (ADR 0007), engine boundary check, `cargo deny`, individually justified ignores (#56). | tested in CI; no advisory exceptions currently |
 | T15 | DNS rebinding, cross-site or forged requests to the local host | Exact `Host`; `Sec-Fetch-Site: same-origin` to authorize; exact `Origin`, session cookie and one-use CSRF to continue; bounded bodies. | tested (bridge `http` tests; `exact_origin_host_and_unique_cookie_required`) |
+| T16 | A mock or manipulated clock is taken for real identity proof | `MockEid` and `SyntheticClock` are synthetic only and contact no real service; a clock jump expires a waiting journey instead of extending it. | tested (`simulation_contract`) |
+| T17 | Fallback sign-in bypasses a rejection | The application declares which method is equally strong; it is tried only after a provider failure or timeout, never after a rejection, and still requires the registered redirect. | tested (`simulation_contract`) |
+| T18 | A generated replay test carries data from the run | Only event kinds and a wait count reach the file. | tested for matching the compiled fixtures and writing nothing for successful runs (`replay_contract`); absence of run data rests on the generator's inputs, not a dedicated test |
+| T19 | An extension built for another contract version runs | A packaged extension declares its contract version and a mismatch is refused. | tested (`extension_contract`) |
+| T20 | A malicious or buggy extension | **Accepted risk (owner, 2026-12-27).** Extensions are ordinary Rust crates the developer adds; they are trusted code and are not sandboxed. Only add extensions you trust. | not mitigated |
+| T21 | A policy error turns into a permit | The Cedar adapter denies on any evaluation error. | tested (`cedar_contract`) |
 
 ## Explicit non-goals and limits
 
@@ -49,9 +55,12 @@ No real users or credentials, no public listener, no refresh tokens, no device g
 ## Open verification gaps
 
 - Re-run the whole table on every engine bump (ADR 0006, engine pin policy).
-- The bridge and HTTP host tests run in the path-filtered bridge workflow, not in a required branch check.
+- The bridge and HTTP host tests run in the `native-bridge` workflow, which is to be a required check (owner decision, 2026-12-27).
+- The Cedar adapter (`forma-cedar`) adds third-party dependencies with three narrow licence exceptions in `deny.toml`; a new version needs re-review.
 - No independent security review.
 
 ## Review
+
+Owner decisions, 2026-12-27: an alpha limited to synthetic users is acceptable; unsandboxed extensions (T20) are accepted for the alpha; `native-bridge` should block merging. These are not a full security review.
 
 Needs owner review before it is cited as the threat model for any release. Until then the status table above is the honest record of what is and is not tested.
