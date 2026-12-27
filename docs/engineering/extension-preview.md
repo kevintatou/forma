@@ -54,3 +54,11 @@ The example requires a Tokio timer-enabled runtime. The SDK itself has no execut
 ## Verification
 
 The SDK integration suite uses controlled futures to check denial, cancellation, late response precedence, drop and required flow failure. A private unit test advances a controlled monotonic clock to the exact deadline during an otherwise successful poll. A separate workspace integration test exercises an actual Tokio deadline waking a pending extension, rather than relying solely on mock futures. CI must pass before these are evidence; no new dependencies or engine pin changes.
+
+## Packaging
+
+Ship a reusable extension as an ordinary Rust crate that implements
+`PackagedExtension` and sets `CONTRACT_VERSION` to a literal number, not to
+`EXTENSION_CONTRACT_VERSION` (that would always claim to match). Compose it
+with `SyntheticExtensionCheck::packaged`, which refuses another version. Each
+application builds its own instance. The code is trusted, not sandboxed.

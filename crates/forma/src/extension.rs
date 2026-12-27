@@ -210,6 +210,34 @@ where
     run_before(operation, signal(deadline), deadline, Instant::now, &denied).await
 }
 
+/// The extension contract this SDK provides. It changes when the meaning of
+/// capabilities, deadlines or failures changes incompatibly.
+pub const EXTENSION_CONTRACT_VERSION: u32 = 1;
+
+/// A reusable extension shipped as its own crate. Versioning of the crate is
+/// Cargo's job; this states which extension contract it was written for.
+pub trait PackagedExtension: SyntheticExtension {
+    const CONTRACT_VERSION: u32;
+}
+
+/// A packaged component was written for a different contract.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IncompatibleContract {
+    pub declared: u32,
+}
+
+impl std::fmt::Display for IncompatibleContract {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "extension targets contract {}, this SDK provides {EXTENSION_CONTRACT_VERSION}",
+            self.declared
+        )
+    }
+}
+
+impl std::error::Error for IncompatibleContract {}
+
 /// Compose a bounded extension as a required synthetic flow check.
 /// The runtime supplies the same stop-future factory on each invocation,
 /// creating a fresh signal from that invocation's absolute deadline.
@@ -233,6 +261,24 @@ impl<E, F> SyntheticExtensionCheck<E, F> {
             budget,
             signal,
         }
+    }
+}
+
+impl<E: PackagedExtension, F> SyntheticExtensionCheck<E, F> {
+    /// Like [`Self::new`], but refuses a component written for another
+    /// contract version before it can run.
+    pub fn packaged(
+        extension: E,
+        capabilities: ExtensionCapabilities,
+        budget: ExtensionBudget,
+        signal: F,
+    ) -> Result<Self, IncompatibleContract> {
+        if E::CONTRACT_VERSION != EXTENSION_CONTRACT_VERSION {
+            return Err(IncompatibleContract {
+                declared: E::CONTRACT_VERSION,
+            });
+        }
+        Ok(Self::new(extension, capabilities, budget, signal))
     }
 }
 
