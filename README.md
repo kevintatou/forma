@@ -3,8 +3,10 @@
 **Identity, composed.**
 
 A developer-first, code-first framework for building enterprise identity applications.
-A synthetic developer alpha is being prepared; no version has been released and
-there is no production identity or OIDC support.
+The [v0.1.0 developer alpha](https://github.com/kevintatou/forma/tree/v0.1.0) is a
+local, synthetic developer preview; it is not approved for production identity
+or OIDC use. See the [release roadmap](docs/alpha-roadmap.md) for the distinction
+between advanced alpha, beta and production readiness.
 
 ## Developer alpha quickstart
 
@@ -50,6 +52,7 @@ Inspector and mock external provider, and
 
 - [Source-checkout CLI preview](docs/engineering/source-cli-preview.md)
 - [Alpha readiness and known limitations](docs/alpha-release-checklist.md)
+- [Release roadmap and maturity gates](docs/alpha-roadmap.md)
 - [Constitution](docs/constitution.md)
 - [Capability map](docs/capability-map.md)
 - [Approved founding proposal](openspec/changes/establish-constitution/proposal.md)
