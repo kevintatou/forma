@@ -25,11 +25,12 @@ and every check above are green.
 ## Before any release (owner)
 
 - [ ] Automated gates green on the exact candidate revision; record the run links
-      and the printed cold-install timing.
+      and the printed cold-install timing. They are recorded in the annotated
+      release tag message, since the run happens after this file is committed.
 - [x] Manual first-use test below, by the owner.
-- [ ] Threat model reviewed ([threat-model.md](engineering/threat-model.md) is a
-      draft).
-- [ ] Explicit owner approval. No tag or release is created without it.
+- [x] Threat model reviewed by the owner from a summary, 2026-12-28
+      ([threat-model.md](engineering/threat-model.md)).
+- [x] Explicit owner approval to tag `v0.1.0`, 2026-12-28.
 
 ## Manual first-use test
 
@@ -58,11 +59,14 @@ and the exact revision tested were not recorded.
 - No sessions, refresh tokens, userinfo, logout, confidential clients, rate
   limiting, persistence or production key management.
 - Signing keys are generated per run; issued tokens stop verifying on restart.
-- Policies and extensions are trusted in-process Rust. There is no sandbox,
-  external policy adapter or packaged extension format.
+- Policies and extensions are trusted in-process Rust. There is no sandbox. The
+  Cedar policy adapter (`forma-cedar`) is optional. Packaged extensions are
+  ordinary Rust crates with a contract version check, in the synthetic preview
+  only.
 - The mock external provider is not BankID or Freja and does not run the direct
   login flow's checks.
-- No hot reload, replay or Java SDK.
+- No hot reload or Java SDK. Replay only generates a test from a failed mock
+  journey; it does not run your application's sign-in code.
 - No independent security review.
 
 ## Licenses
