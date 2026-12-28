@@ -1,0 +1,15 @@
+[package]
+name = "forma-blocklist"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Sample reusable Forma component: refuse blocked synthetic accounts (not published)"
+publish = false
+
+[dependencies]
+forma = { version = "0.1.0", path = "../forma" }
+
+[lints]
+workspace = true
