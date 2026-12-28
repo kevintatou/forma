@@ -38,7 +38,7 @@ Primary deliverables:
 Today `forma inspect --regression` replays only mock provider failures (refusal, expiry, cancellation) from a local synthetic run. It does not run application rules.
 
 1. **v0.2 (next):** a sign-in denied by the application's own rules on synthetic data produces a test that runs those rules with made-up stand-in values.
-2. **Later, not scheduled:** reproduce a real incident from redacted evidence of which steps ran and what they decided, with no identifiers or claim values. Requires approved specifications, a threat model and a security review of production recording. Forma does not do this today.
+2. **Later, not scheduled:** notice likely problems in production (for example a sudden rise in refusals) and reproduce a real incident from redacted evidence of which steps ran and what they decided, with no identifiers or claim values. Requires approved specifications, a threat model and a security review of production recording. Forma does not do this today.
 
 ## v0.5 — beta release gates
 
