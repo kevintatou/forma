@@ -33,6 +33,13 @@ Primary deliverables:
 - Improve deterministic tests, safe synthetic replay/regression generation and redacted Inspector explanations (#89/#90); capture comparable DX evidence and external developer feedback (#6/#15/#88).
 - Hot reload and a bounded cross-language component prototype remain planned v0.2 targets, subject to approved workshops/design and safe version/resume semantics.
 
+### Direction: turn a failed sign-in into a regression test
+
+Today `forma inspect --regression` replays only mock provider failures (refusal, expiry, cancellation) from a local synthetic run. It does not run application rules.
+
+1. **v0.2 (next):** a sign-in denied by the application's own rules on synthetic data produces a test that runs those rules with made-up stand-in values.
+2. **Later, not scheduled:** reproduce a real incident from redacted evidence of which steps ran and what they decided, with no identifiers or claim values. Requires approved specifications, a threat model and a security review of production recording. Forma does not do this today.
+
 ## v0.5 — beta release gates
 
 The minimum release is a complete, self-hostable identity application, not feature parity with mature IAM products. The acceptance checklist in [#141](https://github.com/kevintatou/forma/issues/141) owns verification status. Each gate requires approved applicable OpenSpecs/ADRs, linked implementation and exact-candidate test evidence, including documented limits and negative cases.
