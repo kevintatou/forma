@@ -26,7 +26,7 @@ and every check above are green.
 
 - [ ] Automated gates green on the exact candidate revision; record the run links
       and the printed cold-install timing.
-- [ ] Manual first-use test below, by the owner.
+- [x] Manual first-use test below, by the owner.
 - [ ] Threat model reviewed ([threat-model.md](engineering/threat-model.md) is a
       draft).
 - [ ] Explicit owner approval. No tag or release is created without it.
@@ -37,12 +37,18 @@ On a machine or user account that has not built Forma before, follow only the
 [README quickstart](../README.md#developer-alpha-quickstart). Note the elapsed
 time and anything you had to guess.
 
-- [ ] `forma doctor` reports all prerequisites, or says how to fix what is missing.
-- [ ] First sign-in shows verified claims with tier `gold`.
-- [ ] After the tier edit and restart, sign-in shows `silver`.
-- [ ] With `ACCOUNT_ACTIVE = false`, sign-in is not completed.
-- [ ] `forma inspect --ui` shows the stopped step and its reason.
-- [ ] `forma test` passes with the original values restored.
+- [x] `forma doctor` reports all prerequisites, or says how to fix what is missing.
+- [x] First sign-in shows verified claims with tier `gold`.
+- [x] After the tier edit and restart, sign-in shows `silver`.
+- [x] With `ACCOUNT_ACTIVE = false`, sign-in is not completed.
+- [x] `forma inspect --ui` shows the stopped step and its reason.
+- [x] `forma test` passes with the original values restored.
+
+Result, 2026-12-27: run by the owner on a second Linux laptop (Pop!_OS), from
+photos of the terminal and browser. All six checks passed. `forma inspect --ui`
+first opened in the Codex desktop app instead of a browser; a later attempt
+showed the Inspector in the browser. The cause was not established. Setup time
+and the exact revision tested were not recorded.
 
 ## Known limitations
 
