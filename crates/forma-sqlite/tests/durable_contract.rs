@@ -182,18 +182,82 @@ fn wrong_binding_client_or_version_leaves_the_journey_usable() {
 }
 
 #[test]
-fn expiry_survives_reopening_and_a_clock_set_back() {
+fn a_deadline_survives_reopening() {
     let scratch = Scratch::new("expiry");
     let time = Arc::new(AtomicU64::new(1_000));
     let open = || DurableStore::open_with_clock(scratch.file(), clock(&time)).unwrap();
     let binding = DurableBinding::generate().unwrap();
     let ticket = finish(journey(mock(0), open(), 1).start(&binding)).unwrap();
 
-    time.store(1_061, Ordering::SeqCst);
-    // Another journey records the later time.
-    finish(journey(mock(0), open(), 1).start(&binding)).unwrap();
-    time.store(1_000, Ordering::SeqCst);
-    assert!(finish(journey(mock(0), open(), 1).resume(&ticket, &binding)).is_err());
+    time.store(1_060, Ordering::SeqCst);
+    assert_eq!(
+        finish(journey(mock(0), open(), 1).resume(&ticket, &binding)).err(),
+        Some(JourneyError::Expired)
+    );
+}
+
+#[test]
+fn a_clock_set_back_discards_waiting_journeys() {
+    let scratch = Scratch::new("rollback");
+    let time = Arc::new(AtomicU64::new(1_000));
+    let store = DurableStore::open_with_clock(scratch.file(), clock(&time)).unwrap();
+    let journey = journey(mock(0), store, 1);
+    let binding = DurableBinding::generate().unwrap();
+    let ticket = finish(journey.start(&binding)).unwrap();
+    let tolerated = finish(journey.start(&binding)).unwrap();
+
+    // A small correction keeps the journey.
+    time.store(998, Ordering::SeqCst);
+    assert!(finish(journey.resume(&tolerated, &binding)).is_ok());
+
+    time.store(100, Ordering::SeqCst);
+    assert_eq!(
+        finish(journey.resume(&ticket, &binding)).err(),
+        Some(JourneyError::UnknownCheckpoint)
+    );
+    // The store works again at once.
+    let fresh = finish(journey.start(&binding)).unwrap();
+    assert!(finish(journey.resume(&fresh, &binding)).is_ok());
+}
+
+#[test]
+fn unusual_file_names_open_the_file_that_was_checked() {
+    const CHILD: &str = "FORMA_SQLITE_NAMES";
+    if std::env::var_os(CHILD).is_some() {
+        for name in ["file:demo.sqlite", ":memory:"] {
+            DurableStore::open(name).unwrap();
+            assert!(fs::metadata(name).unwrap().len() > 0, "{name}");
+        }
+        assert_eq!(fs::metadata("demo.sqlite").unwrap().len(), 0);
+        return;
+    }
+    let scratch = Scratch::new("names");
+    let decoy = scratch.0.join("demo.sqlite");
+    fs::write(&decoy, b"").unwrap();
+    fs::set_permissions(&decoy, fs::Permissions::from_mode(0o644)).unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "unusual_file_names_open_the_file_that_was_checked",
+        ])
+        .env(CHILD, "1")
+        .current_dir(&scratch.0)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn a_timeout_below_one_millisecond_is_refused() {
+    let scratch = Scratch::new("short");
+    let result = DurableJourney::new(
+        mock(0),
+        client("demo", 4000),
+        NonZeroU32::MIN,
+        Duration::from_micros(500),
+        DurableStore::open(scratch.file()).unwrap(),
+    );
+    assert_eq!(result.err(), Some(JourneyError::InvalidTimeout));
 }
 
 #[test]
