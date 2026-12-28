@@ -12,7 +12,7 @@
 use forma::{
     JourneyError, LocalClient, ProviderProgress, SyntheticExternalProvider, SyntheticIdentity,
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -27,6 +27,8 @@ use std::{
 const MAX_PENDING: i64 = 128;
 const MAX_TTL: Duration = Duration::from_secs(600);
 const FORMAT: i64 = 1;
+/// Small wall-clock corrections tolerated before waiting journeys are discarded.
+const CLOCK_TOLERANCE_MS: i64 = 2_000;
 
 /// Provider state that can be written down and read back after a restart.
 pub trait DurableCheckpoint: Sized {
@@ -126,8 +128,9 @@ impl DurableStore {
         Self::open_with_clock(path, SystemTime::now)
     }
 
-    /// Use a caller-controlled wall clock, for deterministic expiry tests. The
-    /// store never goes back to a time earlier than one it has already seen.
+    /// Use a caller-controlled wall clock, for deterministic expiry tests. If
+    /// the clock is seen more than two seconds behind an earlier reading, every
+    /// waiting journey is discarded.
     pub fn open_with_clock(
         path: impl AsRef<Path>,
         clock: impl Fn() -> SystemTime + Send + Sync + 'static,
@@ -151,6 +154,9 @@ impl DurableStore {
             }
             Err(error) => return Err(unavailable(error)),
         }
+        // An absolute path is never read as `:memory:` or a `file:` URI, so
+        // SQLite opens the same file whose permissions were just checked.
+        let path = fs::canonicalize(path).map_err(unavailable)?;
         let store = Self {
             path,
             clock: Arc::new(clock),
@@ -187,32 +193,41 @@ impl DurableStore {
     }
 
     fn connect(&self) -> Result<Connection, JourneyError> {
-        let db = Connection::open(&self.path).map_err(unavailable)?;
+        let db = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(unavailable)?;
         db.busy_timeout(Duration::from_secs(5))
             .map_err(unavailable)?;
         Ok(db)
     }
 
-    /// Run `work` in one write transaction with a time that never runs backwards.
+    /// Run `work` in one write transaction. The clock is read while holding the
+    /// write lock, and a clock that has gone backwards fails closed.
     fn write<T>(
         &self,
         work: impl FnOnce(&Connection, i64) -> Result<Result<T, JourneyError>, rusqlite::Error>,
     ) -> Result<T, JourneyError> {
+        let mut db = self.connect()?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(unavailable)?;
+        // Read after waiting for the lock, so a deadline cannot pass unnoticed.
         let wall = (self.clock)()
             .duration_since(UNIX_EPOCH)
             .ok()
             .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
             .ok_or(JourneyError::StateUnavailable)?;
-        let mut db = self.connect()?;
-        let tx = db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+        let seen: i64 = tx
+            .query_row("SELECT high_water FROM clock", [], |row| row.get(0))
             .map_err(unavailable)?;
-        let now: i64 = tx
-            .query_row(
-                "UPDATE clock SET high_water = MAX(high_water, ?1) RETURNING high_water",
-                [wall],
-                |row| row.get(0),
-            )
+        // After a larger step back, elapsed time is unknown: discard everything.
+        let now = if wall < seen.saturating_sub(CLOCK_TOLERANCE_MS) {
+            tx.execute("DELETE FROM journeys", [])
+                .map_err(unavailable)?;
+            wall
+        } else {
+            wall.max(seen)
+        };
+        tx.execute("UPDATE clock SET high_water = ?1", [now])
             .map_err(unavailable)?;
         let outcome = work(&tx, now).map_err(unavailable)?;
         // Commit rejections too, so expiry cleanup and the clock are kept.
@@ -249,7 +264,7 @@ where
         ttl: Duration,
         store: DurableStore,
     ) -> Result<Self, JourneyError> {
-        if ttl.is_zero() || ttl > MAX_TTL {
+        if ttl < Duration::from_millis(1) || ttl > MAX_TTL {
             return Err(JourneyError::InvalidTimeout);
         }
         Ok(Self {
