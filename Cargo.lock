@@ -931,6 +931,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forma-blocklist"
+version = "0.1.0"
+dependencies = [
+ "forma",
+]
+
+[[package]]
 name = "forma-cedar"
 version = "0.1.0"
 dependencies = [

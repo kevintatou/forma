@@ -230,7 +230,7 @@ impl std::fmt::Display for IncompatibleContract {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "extension targets contract {}, this SDK provides {EXTENSION_CONTRACT_VERSION}",
+            "extension targets contract {}, this SDK provides {EXTENSION_CONTRACT_VERSION}; use a release of the extension built for contract {EXTENSION_CONTRACT_VERSION}",
             self.declared
         )
     }
