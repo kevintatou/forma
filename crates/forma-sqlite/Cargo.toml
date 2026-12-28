@@ -1,0 +1,17 @@
+[package]
+name = "forma-sqlite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Optional SQLite storage for Forma's synthetic journeys (not published)"
+publish = false
+
+[dependencies]
+forma = { version = "0.1.0", path = "../forma" }
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
+sha2 = "0.11"
+
+[lints]
+workspace = true

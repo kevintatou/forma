@@ -53,6 +53,7 @@ Inspector and mock external provider, and
 - [Source-checkout CLI preview](docs/engineering/source-cli-preview.md)
 - [Alpha readiness and known limitations](docs/alpha-release-checklist.md)
 - [Release roadmap and maturity gates](docs/alpha-roadmap.md)
+- [Saved synthetic journeys](docs/engineering/durable-journeys.md)
 - [Constitution](docs/constitution.md)
 - [Capability map](docs/capability-map.md)
 - [Approved founding proposal](openspec/changes/establish-constitution/proposal.md)
