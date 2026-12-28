@@ -214,6 +214,12 @@ impl SyntheticPolicyContext<'_> {
 /// outside this preview. A provider must never perform unbounded blocking I/O.
 pub trait SyntheticPolicyProvider: Send + Sync {
     fn evaluate(&self, context: SyntheticPolicyContext<'_>) -> Result<PolicyDecision, PolicyError>;
+
+    /// The name of the role or attribute condition these facts fail, if the
+    /// provider can tell. A code-owned name, never a fact value.
+    fn unmet_condition(&self, _context: SyntheticPolicyContext<'_>) -> Option<String> {
+        None
+    }
 }
 
 /// Evaluate only when the supplied facts match this exact client, subject and
@@ -269,6 +275,20 @@ impl NativePolicy {
 }
 
 impl SyntheticPolicyProvider for NativePolicy {
+    fn unmet_condition(&self, context: SyntheticPolicyContext<'_>) -> Option<String> {
+        // Same order as `evaluate`: roles first, then attributes.
+        self.roles
+            .iter()
+            .find(|role| !context.has_role(role))
+            .or_else(|| {
+                self.attributes
+                    .iter()
+                    .find(|(name, required)| context.attribute(name) != Some(required))
+                    .map(|(name, _)| name)
+            })
+            .cloned()
+    }
+
     fn evaluate(&self, context: SyntheticPolicyContext<'_>) -> Result<PolicyDecision, PolicyError> {
         if context.action() != &self.action || (self.roles.is_empty() && self.attributes.is_empty())
         {
@@ -326,13 +346,29 @@ where
     ) -> impl Future<Output = Result<(), LocalError>> + Send {
         let client = context.client().id();
         let decision = match (self.facts)(client, identity, &self.action) {
-            Ok(facts) => evaluate_synthetic_policy(
-                &self.provider,
-                client,
-                identity,
-                &self.action,
-                Some(&facts),
-            ),
+            Ok(facts) => {
+                let decision = evaluate_synthetic_policy(
+                    &self.provider,
+                    client,
+                    identity,
+                    &self.action,
+                    Some(&facts),
+                );
+                if matches!(
+                    decision,
+                    PolicyDecision::Deny(
+                        PolicyDenial::MissingRole
+                            | PolicyDenial::MissingAttribute
+                            | PolicyDenial::AttributeMismatch
+                    )
+                ) && let Some(name) = self
+                    .provider
+                    .unmet_condition(SyntheticPolicyContext { facts: &facts })
+                {
+                    context.explain_condition(name);
+                }
+                decision
+            }
             Err(_) => PolicyDecision::Deny(PolicyDenial::EvaluationFailed),
         };
         context.explain(match decision {

@@ -211,7 +211,7 @@
       "generated_source_matches_the_compiled_fixtures",
       "successful_or_empty_runs_produce_no_test"
     ],
-    "limits": "Latest failed mock-external journey only; replays SDK journey behavior with a mock, not application sign-in code; refusal and provider error are not distinguished."
+    "limits": "Latest failure only. A mock journey is replayed with a mock, not application code, and refusal and provider error are not distinguished. A policy refusal becomes a starter-project test of the application's rules with made-up facts, keyed by the rule name."
   },
   {
     "id": "PREVIEW-15",

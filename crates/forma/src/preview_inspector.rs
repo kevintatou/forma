@@ -209,7 +209,7 @@ impl FlowReason {
 
 /// Invocation-local holder for the reason of one composed check.
 #[derive(Default)]
-pub(crate) struct ReasonSlot(AtomicU8);
+pub(crate) struct ReasonSlot(AtomicU8, Mutex<Option<String>>);
 
 impl ReasonSlot {
     pub(crate) fn set(&self, reason: FlowReason) {
@@ -219,6 +219,16 @@ impl ReasonSlot {
             .position(|candidate| *candidate == reason)
             .map_or(0, |index| index as u8 + 1);
         self.0.store(code, Ordering::SeqCst);
+    }
+
+    pub(crate) fn set_condition(&self, name: String) {
+        if let Ok(mut condition) = self.1.lock() {
+            *condition = Some(name);
+        }
+    }
+
+    pub(crate) fn condition(&self) -> Option<String> {
+        self.1.lock().ok().and_then(|condition| condition.clone())
     }
 
     pub(crate) fn get(&self) -> Option<FlowReason> {
@@ -423,6 +433,14 @@ impl PreviewTrace {
         ));
     }
 
+    /// The code-owned name of the unmet policy condition. Never its value.
+    pub(crate) fn record_condition(&self, operation: u64, stage: usize, name: &str) {
+        if operation == 0 || !(1..=MAX_FLOW_STAGES).contains(&stage) || !valid_condition(name) {
+            return;
+        }
+        self.append_record(&format!("condition {operation} {stage} {name}\n"));
+    }
+
     /// Record a proven association between completed authorization and exchange operations.
     /// The caller must have verified the successful code exchange; no code enters this sink.
     pub fn link_successful_exchange(&self, authorization: u64, exchange: u64) {
@@ -470,8 +488,17 @@ fn valid_name(name: &str) -> bool {
         && pid.bytes().all(|b| b.is_ascii_digit())
 }
 
+fn valid_condition(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 #[derive(Debug)]
 struct Event {
+    condition: Option<String>,
     operation: u64,
     journey: Option<u64>,
     component: Option<(usize, FlowPhase)>,
@@ -616,7 +643,33 @@ fn parse(data: &str) -> io::Result<Snapshot> {
                 outcome,
                 millis,
                 reason,
+                condition: None,
             });
+            continue;
+        }
+        if let ["condition", id, stage, name] = fields.as_slice() {
+            let id = id.parse::<u64>().map_err(io::Error::other)?;
+            let stage = stage.parse::<usize>().map_err(io::Error::other)?;
+            // Only directly after the policy denial it explains, and only once.
+            let event = events
+                .iter_mut()
+                .rev()
+                .find(|e| e.operation == id)
+                .filter(|e| {
+                    e.component == Some((stage, FlowPhase::Run))
+                        && e.condition.is_none()
+                        && matches!(
+                            e.reason,
+                            Some(
+                                FlowReason::PolicyMissingRole
+                                    | FlowReason::PolicyMissingAttribute
+                                    | FlowReason::PolicyAttributeMismatch
+                            )
+                        )
+                })
+                .filter(|_| valid_condition(name))
+                .ok_or_else(|| io::Error::other("invalid preview policy condition"))?;
+            event.condition = Some((*name).to_string());
             continue;
         }
         if let ["link", authorization, exchange] = fields.as_slice() {
@@ -709,6 +762,7 @@ fn parse(data: &str) -> io::Result<Snapshot> {
             outcome,
             millis,
             reason: None,
+            condition: None,
         });
     }
     Ok(Snapshot {

@@ -112,8 +112,20 @@ fn observe<A: SyntheticAuthentication>(flow: A) -> (Result<(), LocalError>, Stri
         .unwrap()
         .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
         .collect::<String>();
-    for secret in [SUBJECT, ROLE, ATTRIBUTE, VALUE, "sentinel-other"] {
+    // Identities and fact values never appear anywhere.
+    for secret in [SUBJECT, VALUE, "sentinel-other"] {
         assert!(!raw.contains(secret) && !text.contains(secret), "{secret}");
+    }
+    // A code-owned rule name is recorded only to explain a refusal, and is
+    // not shown by either Inspector view.
+    for name in [ROLE, ATTRIBUTE] {
+        assert!(!text.contains(name) && !html.contains(name), "{name}");
+        assert!(
+            raw.lines()
+                .filter(|line| line.contains(name))
+                .all(|line| line.starts_with("condition ") && result.is_err()),
+            "{name}"
+        );
     }
     fs::remove_dir_all(project).unwrap();
     (result, text, html)

@@ -508,6 +508,22 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     run(["cargo", "build", "--locked"], project)
     verify_login("silver", denied=True)
 
+    # The refusal becomes a test that runs the developer's own rules, and it
+    # catches the rule being removed.
+    run([str(cli), "inspect", "--regression"], project)
+    if "fn refused_by_account_active()" not in (project / "src/regressions.rs").read_text():
+        raise RuntimeError("No regression test was written for the refusing rule")
+    run([str(cli), "test"], project)
+    ruled = source.read_text()
+    rule = '.require_attribute("account_active", PolicyValue::Bool(true))'
+    if ruled.count(rule) != 1:
+        raise RuntimeError("Starter must expose exactly one attribute rule")
+    source.write_text(ruled.replace(rule, ""))
+    if subprocess.run([str(cli), "test"], cwd=project, env=env, capture_output=True).returncode == 0:
+        raise RuntimeError("Removing the rule did not fail the generated test")
+    source.write_text(ruled)
+    print("Generated rule regression test passed, and failed once the rule was removed.")
+
     # The local reader never echoes corrupt or free-form trace data.
     latest = sorted((project / ".forma-preview").glob("run-*.events"))[-1]
     sentinel = "PRIVATE_SENTINEL_NOT_ALLOWED"

@@ -127,6 +127,10 @@ fn scaffold(name: &str, sdk: &Path, runtime: Option<&Path>) -> Result<()> {
             include_str!("../../../../LICENSE"),
         )?;
         write_new(
+            &project.join("src/regressions.rs"),
+            include_str!("../../templates/regressions.rs"),
+        )?;
+        write_new(
             &project.join(".forma-experimental-oidc"),
             "localhost synthetic OIDC experiment\n",
         )?;

@@ -152,6 +152,11 @@ async fn run_check<C: SyntheticCheck>(
         started.elapsed(),
         reason.get(),
     );
+    if checked.is_err()
+        && let Some(name) = reason.condition()
+    {
+        context.record_condition(stage, &name);
+    }
     checked
 }
 

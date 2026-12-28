@@ -193,6 +193,18 @@ impl<'a> SyntheticContext<'a> {
         }
     }
 
+    pub(crate) fn explain_condition(&self, name: String) {
+        if let Some(slot) = self.reason {
+            slot.set_condition(name);
+        }
+    }
+
+    pub(crate) fn record_condition(&self, stage: usize, name: &str) {
+        if let Some((trace, operation)) = self.observation {
+            trace.record_condition(operation, stage, name);
+        }
+    }
+
     pub(crate) fn record_flow(
         &self,
         stage: usize,
