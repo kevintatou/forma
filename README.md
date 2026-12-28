@@ -54,6 +54,7 @@ Inspector and mock external provider, and
 - [Alpha readiness and known limitations](docs/alpha-release-checklist.md)
 - [Release roadmap and maturity gates](docs/alpha-roadmap.md)
 - [Saved synthetic journeys](docs/engineering/durable-journeys.md)
+- [Sharing a component between applications](docs/engineering/shared-components.md)
 - [Constitution](docs/constitution.md)
 - [Capability map](docs/capability-map.md)
 - [Approved founding proposal](openspec/changes/establish-constitution/proposal.md)
