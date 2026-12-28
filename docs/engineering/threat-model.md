@@ -1,6 +1,6 @@
 # Threat model and conformance baseline — local walking skeleton
 
-Status: **draft for owner review**, not an approved security review. Issue #3; gates #13. Refs ADR 0005, ADR 0006.
+Status: **reviewed by the owner from a summary (2026-12-28)**, not an independent security review. Issue #3; gates #13. Refs ADR 0005, ADR 0006.
 
 ## Scope
 
@@ -55,7 +55,7 @@ No real users or credentials, no public listener, no refresh tokens, no device g
 ## Open verification gaps
 
 - Re-run the whole table on every engine bump (ADR 0006, engine pin policy).
-- The bridge and HTTP host tests run in the `native-bridge` workflow, which is to be a required check (owner decision, 2026-12-27).
+- The bridge and HTTP host tests run in the `native-bridge` workflow, which is a required check.
 - The Cedar adapter (`forma-cedar`) adds third-party dependencies with three narrow licence exceptions in `deny.toml`; a new version needs re-review.
 - No independent security review.
 
@@ -63,4 +63,4 @@ No real users or credentials, no public listener, no refresh tokens, no device g
 
 Owner decisions, 2026-12-27: an alpha limited to synthetic users is acceptable; unsandboxed extensions (T20) are accepted for the alpha; `native-bridge` should block merging. These are not a full security review.
 
-Needs owner review before it is cited as the threat model for any release. Until then the status table above is the honest record of what is and is not tested.
+The owner reviewed a summary of this file on 2026-12-28 and accepted it for the `v0.1.0` synthetic-only developer alpha. The status table above is the record of what is and is not tested.
