@@ -1,6 +1,6 @@
 # Credentials and passkeys
 
-**Status: draft, awaiting owner approval. Not approved, not implemented.**
+**Status: approved by the owner from a summary, 2026-12-29 (specification only). Not implemented.**
 
 ## Why
 Beta needs at least one verified sign-in method that a developer can test for real.
@@ -20,4 +20,4 @@ People sign in with face or fingerprint. A passkey is only added by someone alre
 None.
 
 ## Impact
-Specification only. No code may rely on it until approved.
+Specification only. Implementation and verification are tracked separately.

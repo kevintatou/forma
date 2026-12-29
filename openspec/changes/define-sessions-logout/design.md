@@ -3,7 +3,7 @@
 ## Context
 Drafted for the v0.5 beta gates in issue #141.
 
-## Decisions (proposed)
+## Decisions
 - Defaults: 30 minutes idle, 12 hours absolute, both configurable within bounds.
 - Opaque server-side sessions stored in Postgres; cookies are Secure, HttpOnly and SameSite.
 - Rotate refresh tokens on every use; reuse revokes the token family. Claims are re-evaluated on refresh.

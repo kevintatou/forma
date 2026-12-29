@@ -1,6 +1,6 @@
 # Cryptographic providers and key lifecycle
 
-**Status: draft, awaiting owner approval. Not approved, not implemented.**
+**Status: approved by the owner from a summary, 2026-12-29 (specification only). Not implemented.**
 
 ## Why
 Beta tokens must keep verifying after restarts and key changes.
@@ -20,4 +20,4 @@ You supply the signing key. Forma never invents one outside local development. K
 None.
 
 ## Impact
-Specification only. No code may rely on it until approved.
+Specification only. Implementation and verification are tracked separately.

@@ -1,6 +1,6 @@
 # Sessions and logout
 
-**Status: draft, awaiting owner approval. Not approved, not implemented.**
+**Status: approved by the owner from a summary, 2026-12-29 (specification only). Not implemented.**
 
 ## Why
 A complete identity application needs sessions that end when they should.
@@ -20,4 +20,4 @@ You stay signed in up to 12 hours, or 30 minutes without activity. Logout really
 None.
 
 ## Impact
-Specification only. No code may rely on it until approved.
+Specification only. Implementation and verification are tracked separately.

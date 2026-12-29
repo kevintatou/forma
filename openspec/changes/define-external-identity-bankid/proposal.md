@@ -1,6 +1,6 @@
 # External identity providers and BankID
 
-**Status: draft, awaiting owner approval. Not approved, not implemented.**
+**Status: approved by the owner from a summary, 2026-12-29 (specification only). Not implemented.**
 
 ## Why
 Beta needs a real external provider exercised in an authorized test environment.
@@ -20,4 +20,4 @@ Sign in with Swedish BankID in its test environment only. Forma does not keep th
 None.
 
 ## Impact
-Specification only. No code may rely on it until approved.
+Specification only. Implementation and verification are tracked separately.
