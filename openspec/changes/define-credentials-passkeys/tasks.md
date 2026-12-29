@@ -1,6 +1,8 @@
 # Tasks
 
 - [x] Owner approves or changes the proposed decisions.
-- [ ] Verify external facts against current official documentation.
-- [ ] Extend the threat model.
-- [ ] Implement and verify, including negative tests.
+- [x] Verify external facts against current official documentation (webauthn-rs 0.6.3 published source and licences).
+- [x] Extend the threat model.
+- [x] Implement the account rules in `forma-passkeys`, including negative tests.
+- [ ] Persist passkeys across restarts.
+- [ ] Use it from an application and verify in a real browser.

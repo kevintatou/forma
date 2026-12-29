@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/forma", "crates/forma-authkestra", "crates/forma-cedar", "crates/forma-conformance", "crates/forma-sqlite", "crates/forma-blocklist", "crates/forma-durable", "crates/forma-postgres"]
+members = ["crates/forma", "crates/forma-authkestra", "crates/forma-cedar", "crates/forma-conformance", "crates/forma-sqlite", "crates/forma-blocklist", "crates/forma-durable", "crates/forma-postgres", "crates/forma-passkeys"]
 resolver = "3"
 
 [workspace.package]
