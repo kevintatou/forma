@@ -145,6 +145,8 @@ redacted!(Session, Ticket, Invitation, Verification, PasskeyRef);
 enum Ceremony {
     Register {
         account: String,
+        /// A sign-up: only valid while the account has no passkey.
+        signup: bool,
         /// The account's removal count when this started.
         epoch: i64,
         state: Box<PasskeyRegistration>,
@@ -301,7 +303,23 @@ impl Passkeys {
     ) -> Result<(Ticket, CreationChallengeResponse), PasskeyError> {
         let (mut state, now) = self.lock()?;
         Self::check_recent(&state, now, session, verification)?;
-        self.begin_registration(&mut state, now, session, &verification.account)
+        self.begin_registration(&mut state, now, session, &verification.account, false)
+    }
+
+    /// Start the first passkey of a new account, for open sign-up. Refused if
+    /// the account already has a passkey, also when finishing, so it can never
+    /// add to someone's account. The application decides whether sign-up is
+    /// open and which names are allowed.
+    pub fn start_signup(
+        &self,
+        session: Session,
+        account: &str,
+    ) -> Result<(Ticket, CreationChallengeResponse), PasskeyError> {
+        let (mut state, now) = self.lock()?;
+        if !store::passkeys(&state.db, account)?.is_empty() {
+            return Err(PasskeyError::Rejected);
+        }
+        self.begin_registration(&mut state, now, session, account, true)
     }
 
     /// Start adding a passkey with an invitation. The invitation is used up
@@ -321,7 +339,7 @@ impl Passkeys {
         if store::epoch(&state.db, &invited.account)? != invited.epoch {
             return Err(PasskeyError::Rejected);
         }
-        self.begin_registration(&mut state, now, session, &invited.account)
+        self.begin_registration(&mut state, now, session, &invited.account, false)
     }
 
     fn begin_registration(
@@ -330,6 +348,7 @@ impl Passkeys {
         now: Instant,
         session: Session,
         account: &str,
+        signup: bool,
     ) -> Result<(Ticket, CreationChallengeResponse), PasskeyError> {
         let mut bytes = [0; 16];
         bytes.copy_from_slice(&random()?[..16]);
@@ -348,6 +367,7 @@ impl Passkeys {
                 expires: now + CEREMONY_TTL,
                 ceremony: Ceremony::Register {
                     account: account.into(),
+                    signup,
                     epoch,
                     state: Box::new(registration),
                 },
@@ -365,6 +385,7 @@ impl Passkeys {
         let (mut state, _) = self.lock()?;
         let Ceremony::Register {
             account,
+            signup,
             epoch,
             state: registration,
         } = take(&mut state, session, ticket)?
@@ -375,7 +396,7 @@ impl Passkeys {
             .webauthn
             .finish_passkey_registration(response, &registration)
             .map_err(rejected)?;
-        store::add(&mut state.db, &account, epoch, &passkey)
+        store::add(&mut state.db, &account, epoch, signup, &passkey)
     }
 
     pub fn start_sign_in(
