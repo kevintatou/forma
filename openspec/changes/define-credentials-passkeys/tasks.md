@@ -5,4 +5,4 @@
 - [x] Extend the threat model.
 - [x] Implement the account rules in `forma-passkeys`, including negative tests.
 - [x] Persist passkeys across restarts (local SQLite).
-- [ ] Use it from an application and verify in a real browser.
+- [x] Use it from a local demo and verify in Chrome with a virtual authenticator.

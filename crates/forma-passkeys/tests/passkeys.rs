@@ -375,3 +375,22 @@ fn a_file_others_can_read_is_refused() {
     assert!(Passkeys::persistent("localhost", ORIGIN, &path).is_err());
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn signing_up_can_never_add_to_an_existing_account() {
+    let (passkeys, _) = service();
+    // Two people start signing up with the same name.
+    let (first, first_challenge) = passkeys.start_signup(session("a"), "ada").unwrap();
+    let (second, second_challenge) = passkeys.start_signup(session("b"), "ada").unwrap();
+    let response = device()
+        .do_registration(origin(), second_challenge)
+        .unwrap();
+    let late = device().do_registration(origin(), first_challenge).unwrap();
+    // Only one of them can end up owning it.
+    let results = [
+        passkeys.finish_registration(session("b"), second, &response),
+        passkeys.finish_registration(session("a"), first, &late),
+    ];
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    assert!(passkeys.start_signup(session("c"), "ada").is_err());
+}

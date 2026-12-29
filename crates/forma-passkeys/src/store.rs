@@ -139,6 +139,7 @@ pub(crate) fn add(
     db: &mut Connection,
     account: &str,
     started_at: i64,
+    signup: bool,
     passkey: &Passkey,
 ) -> Result<(), PasskeyError> {
     let data = serde_json::to_string(passkey).map_err(unavailable)?;
@@ -155,6 +156,9 @@ pub(crate) fn add(
             |row| row.get(0),
         )
         .map_err(unavailable)?;
+    if signup && count > 0 {
+        return Err(PasskeyError::Rejected);
+    }
     if count >= MAX_PER_ACCOUNT {
         return Err(PasskeyError::Full);
     }
