@@ -6,7 +6,8 @@
 //! more than two seconds behind an earlier reading ends every session.
 //!
 //! **Experimental.** Connections are not encrypted, so only a database on this
-//! machine is accepted. Refresh tokens are not handled yet.
+//! machine is accepted. Refresh tokens are not yet connected to the OAuth
+//! engine: see [`Sessions::refresh`].
 
 use postgres::{Client, Config, NoTls, Transaction, config::Host};
 use sha2::{Digest, Sha256};
@@ -16,6 +17,8 @@ const LOCK: i64 = 0x464f_524d_4153;
 const CLOCK_TOLERANCE_MS: i64 = 2_000;
 /// Signing in beyond this many sessions ends the account's oldest one.
 const MAX_PER_SUBJECT: i64 = 20;
+/// How many separate refresh token families one session may hold.
+const MAX_FAMILIES: i64 = 10;
 const COOKIE: &str = "__Host-forma_session";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +156,46 @@ impl fmt::Debug for SessionSecret {
     }
 }
 
+/// A refresh token. Never log it.
+#[derive(Clone)]
+pub struct RefreshSecret([u8; 32]);
+
+impl RefreshSecret {
+    fn new() -> Result<Self, SessionError> {
+        let mut bytes = [0; 32];
+        getrandom::fill(&mut bytes).map_err(unavailable)?;
+        Ok(Self(bytes))
+    }
+
+    fn id(&self) -> Vec<u8> {
+        digest(&[b"refresh", &self.0]).to_vec()
+    }
+
+    pub fn value(&self) -> String {
+        hex(&self.0)
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        unhex(text).map(Self)
+    }
+}
+
+impl fmt::Debug for RefreshSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RefreshSecret([redacted])")
+    }
+}
+
+/// The result of a successful refresh.
+#[derive(Debug)]
+pub struct Refreshed {
+    pub subject: String,
+    /// The scopes originally granted.
+    pub scopes: Vec<String>,
+    /// Replaces the token that was presented, which no longer works.
+    pub token: RefreshSecret,
+}
+
 /// Sessions in one database schema. The connection string is never printed.
 #[derive(Clone)]
 pub struct Sessions {
@@ -185,6 +228,15 @@ impl Sessions {
                     subject TEXT NOT NULL,
                     created BIGINT NOT NULL,
                     last_seen BIGINT NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS forma_refresh_tokens (
+                    id BYTEA PRIMARY KEY,
+                    family BYTEA NOT NULL,
+                    session BYTEA NOT NULL
+                        REFERENCES forma_sessions(id) ON DELETE CASCADE,
+                    client TEXT NOT NULL,
+                    scope TEXT NOT NULL,
+                    used BOOLEAN NOT NULL DEFAULT FALSE
                  );",
             )
         })?;
@@ -214,12 +266,8 @@ impl Sessions {
             let (clock, seen): (i64, i64) = (row.get(0), row.get(1));
             // After a larger step back, elapsed time is unknown: end them all.
             let now = if clock < seen.saturating_sub(CLOCK_TOLERANCE_MS) {
-                tx.batch_execute("DROP TABLE IF EXISTS forma_sessions")?;
-                tx.batch_execute(
-                    "CREATE TABLE forma_sessions (
-                        id BYTEA PRIMARY KEY, subject TEXT NOT NULL,
-                        created BIGINT NOT NULL, last_seen BIGINT NOT NULL)",
-                )?;
+                // Refresh tokens go with their sessions.
+                tx.execute("DELETE FROM forma_sessions", &[])?;
                 clock
             } else {
                 clock.max(seen)
@@ -315,6 +363,140 @@ impl Sessions {
     pub fn revoke_all(&self, subject: &str) -> Result<u64, SessionError> {
         self.write(|tx, _| tx.execute("DELETE FROM forma_sessions WHERE subject = $1", &[&subject]))
     }
+
+    /// Give a client a refresh token tied to this session. It dies with the
+    /// session: logout, revocation and expiry.
+    pub fn issue_refresh(
+        &self,
+        session: &SessionSecret,
+        client: &str,
+        scopes: &[&str],
+    ) -> Result<RefreshSecret, SessionError> {
+        if scopes.iter().any(|s| s.is_empty() || s.contains(' ')) {
+            return Err(SessionError::Rejected);
+        }
+        let token = RefreshSecret::new()?;
+        let (id, session, scope) = (token.id(), session.id(), scopes.join(" "));
+        let (idle, absolute) = (
+            Self::millis(self.lifetimes.idle),
+            Self::millis(self.lifetimes.absolute),
+        );
+        self.write(|tx, now| {
+            let live = tx.query_opt(
+                "SELECT 1 FROM forma_sessions
+                 WHERE id = $1 AND created > $2 AND last_seen > $3",
+                &[&session, &(now - absolute), &(now - idle)],
+            )?;
+            let families: i64 = tx
+                .query_one(
+                    "SELECT COUNT(DISTINCT family) FROM forma_refresh_tokens
+                     WHERE session = $1",
+                    &[&session],
+                )?
+                .get(0);
+            if live.is_none() || families >= MAX_FAMILIES {
+                return Ok(false);
+            }
+            tx.execute(
+                "INSERT INTO forma_refresh_tokens (id, family, session, client, scope)
+                 VALUES ($1, $1, $2, $3, $4)",
+                &[&id, &session, &client, &scope],
+            )?;
+            Ok(true)
+        })?
+        .then_some(token)
+        .ok_or(SessionError::Rejected)
+    }
+
+    /// Exchange a refresh token for its successor. Presenting a used token
+    /// ends its whole family. `still_allowed` must look up the subject's
+    /// access *now*; if it says no, the family ends. A refresh does not count
+    /// as using the session, so it cannot keep an idle one alive.
+    ///
+    /// The caller must have authenticated `client`.
+    pub fn refresh(
+        &self,
+        presented: &RefreshSecret,
+        client: &str,
+        still_allowed: impl FnOnce(&str, &[String]) -> bool,
+    ) -> Result<Refreshed, SessionError> {
+        let id = presented.id();
+        let (subject, scopes) = self
+            .check_refresh(&id, client, None)?
+            .ok_or(SessionError::Rejected)?;
+        // Application code runs outside the database lock.
+        if !still_allowed(&subject, &scopes) {
+            self.write(|tx, _| end_family(tx, &id))?;
+            return Err(SessionError::Rejected);
+        }
+        let token = RefreshSecret::new()?;
+        // Checks everything again: another request may have used it meanwhile.
+        self.check_refresh(&id, client, Some(token.id()))?
+            .ok_or(SessionError::Rejected)?;
+        Ok(Refreshed {
+            subject,
+            scopes,
+            token,
+        })
+    }
+
+    /// Validate a token and, given a successor, consume it in the same
+    /// transaction.
+    fn check_refresh(
+        &self,
+        id: &[u8],
+        client: &str,
+        successor: Option<Vec<u8>>,
+    ) -> Result<Option<(String, Vec<String>)>, SessionError> {
+        let (idle, absolute) = (
+            Self::millis(self.lifetimes.idle),
+            Self::millis(self.lifetimes.absolute),
+        );
+        self.write(|tx, now| {
+            let Some(row) = tx.query_opt(
+                "SELECT t.client, t.scope, t.used, s.subject, s.created, s.last_seen
+                 FROM forma_refresh_tokens t JOIN forma_sessions s ON s.id = t.session
+                 WHERE t.id = $1",
+                &[&id],
+            )?
+            else {
+                return Ok(None);
+            };
+            // Another client learns nothing and changes nothing.
+            if row.get::<_, String>(0) != client {
+                return Ok(None);
+            }
+            let expired =
+                row.get::<_, i64>(4) <= now - absolute || row.get::<_, i64>(5) <= now - idle;
+            if row.get::<_, bool>(2) || expired {
+                end_family(tx, id)?;
+                return Ok(None);
+            }
+            if let Some(successor) = &successor {
+                tx.execute(
+                    "INSERT INTO forma_refresh_tokens (id, family, session, client, scope)
+                     SELECT $2, family, session, client, scope
+                     FROM forma_refresh_tokens WHERE id = $1",
+                    &[&id, successor],
+                )?;
+                tx.execute(
+                    "UPDATE forma_refresh_tokens SET used = TRUE WHERE id = $1",
+                    &[&id],
+                )?;
+            }
+            let scope: String = row.get(1);
+            let scopes = scope.split_whitespace().map(str::to_owned).collect();
+            Ok(Some((row.get(3), scopes)))
+        })
+    }
+}
+
+fn end_family(tx: &mut Transaction<'_>, id: &[u8]) -> Result<u64, postgres::Error> {
+    tx.execute(
+        "DELETE FROM forma_refresh_tokens WHERE family =
+            (SELECT family FROM forma_refresh_tokens WHERE id = $1)",
+        &[&id],
+    )
 }
 
 #[cfg(test)]

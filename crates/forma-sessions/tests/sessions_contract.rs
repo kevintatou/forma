@@ -111,3 +111,98 @@ fn a_clock_gone_backwards_ends_every_session() {
     .unwrap();
     assert!(sessions.subject(&ada).is_err());
 }
+
+fn allow(_: &str, _: &[String]) -> bool {
+    true
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn a_refresh_token_rotates_and_reuse_ends_the_family() {
+    let (url, _) = schema("rotate");
+    let sessions = open(&url);
+    let session = sessions.create("ada", None).unwrap();
+    let first = sessions
+        .issue_refresh(&session, "web", &["openid", "profile"])
+        .unwrap();
+    let second = sessions.refresh(&first, "web", allow).unwrap();
+    assert_eq!(second.subject, "ada");
+    assert_eq!(second.scopes, ["openid", "profile"]);
+    assert!(sessions.refresh(&first, "web", allow).is_err());
+    assert!(sessions.refresh(&second.token, "web", allow).is_err());
+    // The browser session itself is untouched.
+    assert!(sessions.subject(&session).is_ok());
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn logout_revocation_and_expiry_end_refresh_tokens() {
+    let (url, mut db) = schema("ended");
+    let sessions = open(&url);
+    let token = |s: &forma_sessions::SessionSecret| sessions.issue_refresh(s, "web", &["openid"]);
+    let session = sessions.create("ada", None).unwrap();
+    let after_logout = token(&session).unwrap();
+    sessions.logout(&session, &session.csrf_token()).unwrap();
+    assert!(sessions.refresh(&after_logout, "web", allow).is_err());
+    assert!(token(&session).is_err());
+    let session = sessions.create("ada", None).unwrap();
+    let revoked = token(&session).unwrap();
+    sessions.revoke_all("ada").unwrap();
+    assert!(sessions.refresh(&revoked, "web", allow).is_err());
+    let session = sessions.create("ada", None).unwrap();
+    let expired = token(&session).unwrap();
+    age(&mut db, "created", 12 * 60 + 1);
+    assert!(sessions.refresh(&expired, "web", allow).is_err());
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn another_client_cannot_use_or_spoil_a_token() {
+    let (url, _) = schema("client");
+    let sessions = open(&url);
+    let session = sessions.create("ada", None).unwrap();
+    let token = sessions
+        .issue_refresh(&session, "web", &["openid"])
+        .unwrap();
+    assert!(sessions.refresh(&token, "other", allow).is_err());
+    assert!(sessions.refresh(&token, "web", allow).is_ok());
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn lost_access_ends_the_family() {
+    let (url, _) = schema("access");
+    let sessions = open(&url);
+    let session = sessions.create("ada", None).unwrap();
+    let token = sessions
+        .issue_refresh(&session, "web", &["openid"])
+        .unwrap();
+    assert!(sessions.refresh(&token, "web", |_, _| false).is_err());
+    assert!(sessions.refresh(&token, "web", allow).is_err());
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn concurrent_use_gives_at_most_one_successor_and_revokes() {
+    let (url, _) = schema("race");
+    let sessions = open(&url);
+    let session = sessions.create("ada", None).unwrap();
+    let token = sessions
+        .issue_refresh(&session, "web", &["openid"])
+        .unwrap();
+    // Both requests pass the first check before either consumes the token.
+    let gate = std::sync::Barrier::new(2);
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let run = || {
+            sessions.refresh(&token, "web", |_, _| {
+                gate.wait();
+                true
+            })
+        };
+        let handles = [scope.spawn(run), scope.spawn(run)];
+        handles.map(|h| h.join().unwrap()).into()
+    });
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    let winner = results.into_iter().find_map(Result::ok).unwrap();
+    assert!(sessions.refresh(&winner.token, "web", allow).is_err());
+}

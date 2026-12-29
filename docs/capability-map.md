@@ -60,7 +60,7 @@ Updated with every design or implementation change. Gates are defined in issue #
 |---|---|---|---|
 | B1 Sign-in and accounts | 10, 12, 14, 16 | 10 and 14 approved; 12 and 16 not started | Mock e-ID; passkey rules saved in SQLite (not yet in an app) |
 | B2 Saved sign-ins | 06 | Approved | SQLite and local Postgres merged. Synthetic journeys only |
-| B3 Sessions and tokens | 07, 13, 24 | 07 and 13 approved; 24 not started | Code flow; server-side sessions and logout (not yet in an app). No refresh tokens |
+| B3 Sessions and tokens | 07, 13, 24 | 07 and 13 approved; 24 not started | Code flow; server-side sessions and logout (not yet in an app). Refresh token rules, not yet served by the token endpoint |
 | B4 Storage and keys | 25, 29, 31 | 25 approved; 29 and 31 not started | Not started |
 | B5 Components and SDK | 09, 22, 26 | 09 approved; 22 and 26 not started | Sample component |
 | B6 Self-hosting and screens | 11, 28, 31 | Not started | Not started |
