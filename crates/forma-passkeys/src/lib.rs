@@ -8,19 +8,23 @@
 //!   that started them.
 //! - User verification (PIN or biometrics) is required. Attestation is not.
 //!
-//! **Experimental.** Passkeys and challenges are held in memory, so a restart
-//! forgets them. Starting a sign-in for a named account reveals whether that
+//! **Experimental.** With [`Passkeys::persistent`], passkeys are kept in a local
+//! SQLite file; challenges and invitations are always in memory. Starting a sign-in for a named account reveals whether that
 //! account has a passkey: rate limit the endpoint that calls it.
 
+mod store;
+
+use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fmt,
+    path::Path,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use webauthn_rs::prelude::{
-    Passkey, PasskeyAuthentication, PasskeyRegistration, Url, Uuid, Webauthn, WebauthnBuilder,
+    PasskeyAuthentication, PasskeyRegistration, Url, Uuid, Webauthn, WebauthnBuilder,
 };
 
 pub use webauthn_rs::prelude::{
@@ -34,8 +38,8 @@ const CEREMONY_TTL: Duration = Duration::from_secs(300);
 const RECENT: Duration = Duration::from_secs(300);
 const MAX_PENDING: usize = 1024;
 const MAX_INVITATIONS: usize = 128;
-const MAX_ACCOUNTS: usize = 10_000;
-const MAX_PER_ACCOUNT: usize = 10;
+const MAX_ACCOUNTS: i64 = 10_000;
+const MAX_PER_ACCOUNT: i64 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PasskeyError {
@@ -141,6 +145,8 @@ redacted!(Session, Ticket, Invitation, Verification, PasskeyRef);
 enum Ceremony {
     Register {
         account: String,
+        /// The account's removal count when this started.
+        epoch: i64,
         state: Box<PasskeyRegistration>,
     },
     SignIn {
@@ -155,16 +161,16 @@ struct Pending {
     ceremony: Ceremony,
 }
 
-struct Account {
-    handle: Uuid,
-    passkeys: Vec<Passkey>,
+struct Invited {
+    account: String,
+    epoch: i64,
+    expires: Instant,
 }
 
-#[derive(Default)]
 struct State {
-    accounts: HashMap<String, Account>,
+    db: Connection,
     pending: HashMap<[u8; 32], Pending>,
-    invitations: HashMap<[u8; 32], (String, Instant)>,
+    invitations: HashMap<[u8; 32], Invited>,
 }
 
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
@@ -183,10 +189,30 @@ impl Passkeys {
         Self::with_clock(rp_id, origin, Instant::now)
     }
 
+    /// Keep passkeys in a local SQLite file, created readable by its owner
+    /// only. The file is not encrypted or tamper evident: whoever can write it
+    /// can add their own passkey to any account.
+    pub fn persistent(
+        rp_id: &str,
+        origin: &str,
+        path: impl AsRef<Path>,
+    ) -> Result<Self, PasskeyError> {
+        Self::build(rp_id, origin, store::open(path.as_ref())?, Instant::now)
+    }
+
     /// Use a caller-controlled clock, for expiry tests.
     pub fn with_clock(
         rp_id: &str,
         origin: &str,
+        clock: impl Fn() -> Instant + Send + Sync + 'static,
+    ) -> Result<Self, PasskeyError> {
+        Self::build(rp_id, origin, store::memory()?, clock)
+    }
+
+    fn build(
+        rp_id: &str,
+        origin: &str,
+        db: Connection,
         clock: impl Fn() -> Instant + Send + Sync + 'static,
     ) -> Result<Self, PasskeyError> {
         let origin = Url::parse(origin).map_err(|_| PasskeyError::Configuration)?;
@@ -199,7 +225,11 @@ impl Passkeys {
             .map_err(|_| PasskeyError::Configuration)?;
         Ok(Self {
             webauthn,
-            state: Mutex::new(State::default()),
+            state: Mutex::new(State {
+                db,
+                pending: HashMap::new(),
+                invitations: HashMap::new(),
+            }),
             clock: Arc::new(clock),
         })
     }
@@ -208,7 +238,7 @@ impl Passkeys {
         let mut state = self.state.lock().map_err(|_| PasskeyError::Unavailable)?;
         let now = (self.clock)();
         state.pending.retain(|_, pending| now < pending.expires);
-        state.invitations.retain(|_, (_, expires)| now < *expires);
+        state.invitations.retain(|_, invited| now < invited.expires);
         Ok((state, now))
     }
 
@@ -232,9 +262,15 @@ impl Passkeys {
         if state.invitations.len() >= MAX_INVITATIONS {
             return Err(PasskeyError::Full);
         }
-        state
-            .invitations
-            .insert(digest(&secret), (account.into(), now + CEREMONY_TTL));
+        let epoch = store::epoch(&state.db, account)?;
+        state.invitations.insert(
+            digest(&secret),
+            Invited {
+                account: account.into(),
+                epoch,
+                expires: now + CEREMONY_TTL,
+            },
+        );
         Ok(Invitation(secret))
     }
 
@@ -244,13 +280,10 @@ impl Passkeys {
         session: Session,
         verification: &Verification,
     ) -> Result<(), PasskeyError> {
-        let removed = verification.credential.as_ref().is_some_and(|used| {
-            !state.accounts.get(&verification.account).is_some_and(|a| {
-                a.passkeys
-                    .iter()
-                    .any(|p| p.cred_id().as_slice() == used.as_slice())
-            })
-        });
+        let removed = match &verification.credential {
+            Some(used) => !store::owns(&state.db, &verification.account, used)?,
+            None => false,
+        };
         if removed
             || verification.session != session
             || now.saturating_duration_since(verification.at) >= RECENT
@@ -281,11 +314,14 @@ impl Passkeys {
         let (mut state, now) = self.lock()?;
         // Checked first, so that a busy moment does not use up the invitation.
         make_room(&mut state, session, false)?;
-        let (account, _) = state
+        let invited = state
             .invitations
             .remove(&digest(&invitation.0))
             .ok_or(PasskeyError::Rejected)?;
-        self.begin_registration(&mut state, now, session, &account)
+        if store::epoch(&state.db, &invited.account)? != invited.epoch {
+            return Err(PasskeyError::Rejected);
+        }
+        self.begin_registration(&mut state, now, session, &invited.account)
     }
 
     fn begin_registration(
@@ -295,19 +331,12 @@ impl Passkeys {
         session: Session,
         account: &str,
     ) -> Result<(Ticket, CreationChallengeResponse), PasskeyError> {
-        if !state.accounts.contains_key(account) && state.accounts.len() >= MAX_ACCOUNTS {
-            return Err(PasskeyError::Full);
-        }
-        let handle = match state.accounts.get(account) {
-            Some(a) => a.handle,
-            None => {
-                let mut bytes = [0; 16];
-                bytes.copy_from_slice(&random()?[..16]);
-                Uuid::from_bytes(bytes)
-            }
-        };
-        let existing = state.accounts.get(account);
-        let exclude = existing.map(|a| a.passkeys.iter().map(|p| p.cred_id().clone()).collect());
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(&random()?[..16]);
+        let (handle, epoch) = store::account(&mut state.db, account, Uuid::from_bytes(bytes))?;
+        let existing = store::passkeys(&state.db, account)?;
+        let exclude =
+            (!existing.is_empty()).then(|| existing.iter().map(|p| p.cred_id().clone()).collect());
         let (challenge, registration) = self
             .webauthn
             .start_passkey_registration(handle, account, account, exclude)
@@ -319,14 +348,11 @@ impl Passkeys {
                 expires: now + CEREMONY_TTL,
                 ceremony: Ceremony::Register {
                     account: account.into(),
+                    epoch,
                     state: Box::new(registration),
                 },
             },
         )?;
-        state.accounts.entry(account.into()).or_insert(Account {
-            handle,
-            passkeys: Vec::new(),
-        });
         Ok((ticket, challenge))
     }
 
@@ -339,6 +365,7 @@ impl Passkeys {
         let (mut state, _) = self.lock()?;
         let Ceremony::Register {
             account,
+            epoch,
             state: registration,
         } = take(&mut state, session, ticket)?
         else {
@@ -348,22 +375,7 @@ impl Passkeys {
             .webauthn
             .finish_passkey_registration(response, &registration)
             .map_err(rejected)?;
-        if state
-            .accounts
-            .values()
-            .any(|a| a.passkeys.iter().any(|p| p.cred_id() == passkey.cred_id()))
-        {
-            return Err(PasskeyError::Rejected);
-        }
-        let account = state
-            .accounts
-            .get_mut(&account)
-            .ok_or(PasskeyError::Rejected)?;
-        if account.passkeys.len() >= MAX_PER_ACCOUNT {
-            return Err(PasskeyError::Full);
-        }
-        account.passkeys.push(passkey);
-        Ok(())
+        store::add(&mut state.db, &account, epoch, &passkey)
     }
 
     pub fn start_sign_in(
@@ -372,15 +384,13 @@ impl Passkeys {
         account: &str,
     ) -> Result<(Ticket, RequestChallengeResponse), PasskeyError> {
         let (mut state, now) = self.lock()?;
-        let passkeys = state
-            .accounts
-            .get(account)
-            .map(|a| a.passkeys.as_slice())
-            .filter(|p| !p.is_empty())
-            .ok_or(PasskeyError::Rejected)?;
+        let passkeys = store::passkeys(&state.db, account)?;
+        if passkeys.is_empty() {
+            return Err(PasskeyError::Rejected);
+        }
         let (challenge, authentication) = self
             .webauthn
-            .start_passkey_authentication(passkeys)
+            .start_passkey_authentication(&passkeys)
             .map_err(rejected)?;
         let ticket = insert(
             &mut state,
@@ -414,22 +424,7 @@ impl Passkeys {
             .webauthn
             .finish_passkey_authentication(response, &authentication)
             .map_err(rejected)?;
-        let account = state
-            .accounts
-            .get_mut(&name)
-            .ok_or(PasskeyError::Rejected)?;
-        if let Some(handle) = response.get_user_unique_id()
-            && handle != account.handle.as_bytes()
-        {
-            return Err(PasskeyError::Rejected);
-        }
-        // The passkey may have been removed since this ceremony started.
-        let passkey = account
-            .passkeys
-            .iter_mut()
-            .find(|p| p.cred_id() == result.cred_id())
-            .ok_or(PasskeyError::Rejected)?;
-        passkey.update_credential(&result);
+        store::record_use(&mut state.db, &name, response.get_user_unique_id(), &result)?;
         Ok(Verification {
             account: name,
             session,
@@ -445,16 +440,10 @@ impl Passkeys {
     ) -> Result<Vec<PasskeyRef>, PasskeyError> {
         let (state, now) = self.lock()?;
         Self::check_recent(&state, now, session, verification)?;
-        Ok(state
-            .accounts
-            .get(&verification.account)
-            .map(|a| {
-                a.passkeys
-                    .iter()
-                    .map(|p| PasskeyRef(digest(p.cred_id())))
-                    .collect()
-            })
-            .unwrap_or_default())
+        Ok(store::passkeys(&state.db, &verification.account)?
+            .iter()
+            .map(|p| PasskeyRef(digest(p.cred_id())))
+            .collect())
     }
 
     /// Remove one of the verified account's passkeys. Removing the last one
@@ -468,31 +457,16 @@ impl Passkeys {
     ) -> Result<(), PasskeyError> {
         let (mut state, now) = self.lock()?;
         Self::check_recent(&state, now, session, verification)?;
-        let account = state
-            .accounts
-            .get_mut(&verification.account)
+        let wanted = store::passkeys(&state.db, &verification.account)?
+            .into_iter()
+            .find(|p| digest(p.cred_id()) == passkey.0)
             .ok_or(PasskeyError::Rejected)?;
-        let before = account.passkeys.len();
-        account
-            .passkeys
-            .retain(|p| digest(p.cred_id()) != passkey.0);
-        if account.passkeys.len() == before {
-            return Err(PasskeyError::Rejected);
-        }
-        // Registrations started before the removal must be started again.
-        state.pending.retain(|_, p| {
-            !matches!(&p.ceremony, Ceremony::Register { account, .. } if *account == verification.account)
-        });
-        state
-            .invitations
-            .retain(|_, (account, _)| *account != verification.account);
-        Ok(())
+        // Also raises the account's removal count, which ends registrations and
+        // invitations started earlier, here or in another process.
+        store::remove(&mut state.db, &verification.account, wanted.cred_id())
     }
 }
 
-/// A session has one ceremony of each kind: starting again replaces it.
-/// Sign-ins, which anyone can start, have their own limit so that they cannot
-/// crowd out registrations.
 fn make_room(state: &mut State, session: Session, sign_in: bool) -> Result<(), PasskeyError> {
     let same_kind = |p: &Pending| matches!(p.ceremony, Ceremony::SignIn { .. }) == sign_in;
     state

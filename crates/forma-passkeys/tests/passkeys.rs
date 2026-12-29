@@ -300,3 +300,78 @@ fn a_flood_of_sign_ins_does_not_block_registration() {
     assert!(passkeys.start_sign_in(session("0"), "ada").is_ok());
     enrolled(&passkeys, "eve");
 }
+
+fn file(name: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("forma-passkeys-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+fn open(path: &std::path::Path) -> Passkeys {
+    Passkeys::persistent("localhost", ORIGIN, path).unwrap()
+}
+
+#[test]
+fn a_passkey_survives_a_restart() {
+    let path = file("restart");
+    let mut device = enrolled(&open(&path), "ada");
+    assert!(sign_in(&open(&path), "ada", &mut device).is_ok());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn removal_is_seen_by_another_process_sharing_the_file() {
+    let path = file("shared");
+    let (first, second) = (open(&path), open(&path));
+    let mut device = enrolled(&first, "ada");
+    let verified = sign_in(&first, "ada", &mut device).unwrap();
+    let invitation = second.invite("ada").unwrap();
+    let (ticket, challenge) = second.start_sign_in(session("b"), "ada").unwrap();
+    let response = device.do_authentication(origin(), challenge).unwrap();
+    let mine = first.passkeys(session("a"), &verified).unwrap();
+    first.remove(session("a"), &verified, &mine[0]).unwrap();
+    assert!(
+        second
+            .finish_sign_in(session("b"), ticket, &response)
+            .is_err()
+    );
+    assert!(
+        second
+            .start_invited_registration(session("a"), invitation)
+            .is_err()
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn an_answer_with_a_stale_counter_is_refused() {
+    let (passkeys, _) = service();
+    let mut device = enrolled(&passkeys, "ada");
+    let (first, first_challenge) = passkeys.start_sign_in(session("a"), "ada").unwrap();
+    let (second, second_challenge) = passkeys.start_sign_in(session("b"), "ada").unwrap();
+    let older = device.do_authentication(origin(), first_challenge).unwrap();
+    let newer = device
+        .do_authentication(origin(), second_challenge)
+        .unwrap();
+    assert!(
+        passkeys
+            .finish_sign_in(session("b"), second, &newer)
+            .is_ok()
+    );
+    assert!(
+        passkeys
+            .finish_sign_in(session("a"), first, &older)
+            .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_others_can_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = file("mode");
+    std::fs::write(&path, b"").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(Passkeys::persistent("localhost", ORIGIN, &path).is_err());
+    std::fs::remove_file(path).unwrap();
+}
