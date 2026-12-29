@@ -162,3 +162,23 @@ fn pending_journeys_are_bounded() {
         Some(JourneyError::Capacity)
     );
 }
+
+#[test]
+#[ignore = "needs Postgres"]
+fn a_clock_seen_going_back_discards_waiting_journeys() {
+    let url = schema("rollback");
+    let binding = DurableBinding::generate().unwrap();
+    let journey = journey(&url, 1, MINUTE, 0);
+    let ticket = start(&journey, &binding);
+    // An earlier reading an hour ahead looks the same as a clock set back.
+    Client::connect(&url, NoTls)
+        .unwrap()
+        .batch_execute("UPDATE forma_journey_clock SET high_water = high_water + 3600000")
+        .unwrap();
+    assert_eq!(
+        finish(journey.resume(&ticket, &binding)).err(),
+        Some(JourneyError::UnknownCheckpoint)
+    );
+    let fresh = start(&journey, &binding);
+    assert!(finish(journey.resume(&fresh, &binding)).is_ok());
+}
