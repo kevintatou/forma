@@ -31,3 +31,11 @@ Forma SHALL keep private keys out of logs, errors, the Inspector and the reposit
 #### Scenario: Key secrecy
 - **WHEN** a key error occurs
 - **THEN** no key material appears
+
+### Requirement: Compromised key withdrawal
+<!-- requirement-id: FOR-25-005 -->
+Forma SHALL let an operator immediately stop signing with and unpublish a compromised key, documenting that verifier caches may delay the effect.
+
+#### Scenario: Compromised key withdrawal
+- **WHEN** a key is marked compromised
+- **THEN** it no longer signs and is removed from published keys

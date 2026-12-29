@@ -31,3 +31,19 @@ Forma SHALL store only public credential data and SHALL keep credential identifi
 #### Scenario: Credential data protection
 - **WHEN** a passkey sign-in is inspected
 - **THEN** no credential identifier or challenge is shown
+
+### Requirement: Credential ownership
+<!-- requirement-id: FOR-14-005 -->
+Forma SHALL bind each credential to exactly one account and SHALL verify the returned user handle against it.
+
+#### Scenario: Credential ownership
+- **WHEN** an assertion names a different account than its credential
+- **THEN** authentication is rejected
+
+### Requirement: Recent verification for changes
+<!-- requirement-id: FOR-14-006 -->
+Forma SHALL require recent reauthentication to add or remove credentials or link identities, except for a short-lived, account-bound, single-use invitation.
+
+#### Scenario: Recent verification for changes
+- **WHEN** an old session tries to add a passkey
+- **THEN** reauthentication is required

@@ -47,3 +47,19 @@ Forma SHALL protect state-changing browser requests against cross-site forgery.
 #### Scenario: Request forgery protection
 - **WHEN** another site submits a logout or consent request
 - **THEN** it is rejected
+
+### Requirement: Refresh bound to session and grant
+<!-- requirement-id: FOR-13-007 -->
+Forma SHALL validate the originating session on every refresh, enforce its absolute deadline and keep the original client and scope bounds, revoking the family on expiry.
+
+#### Scenario: Refresh bound to session and grant
+- **WHEN** a refresh is attempted after the session expired
+- **THEN** it is refused and the family is revoked
+
+### Requirement: Atomic rotation
+<!-- requirement-id: FOR-13-008 -->
+Forma SHALL consume and replace a refresh token atomically so concurrent use yields at most one successor.
+
+#### Scenario: Atomic rotation
+- **WHEN** two requests redeem the same token
+- **THEN** at most one succeeds and reuse revokes the family

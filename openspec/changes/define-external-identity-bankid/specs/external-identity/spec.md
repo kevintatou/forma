@@ -39,3 +39,11 @@ Forma SHALL fail closed on provider outage, timeout or cancellation, offering on
 #### Scenario: Outage behaviour
 - **WHEN** BankID is unavailable
 - **THEN** a weaker method is not offered
+
+### Requirement: Test identities stay in test
+<!-- requirement-id: FOR-10-006 -->
+Forma SHALL allow test-environment identity results only in isolated development or test profiles and SHALL NOT issue production sessions or tokens from them.
+
+#### Scenario: Test identities stay in test
+- **WHEN** a production profile receives a test BankID result
+- **THEN** no session or token is issued
