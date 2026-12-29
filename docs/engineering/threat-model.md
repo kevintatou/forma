@@ -54,6 +54,7 @@ Status values: **tested** means an automated test exercises it today; **planned*
 | T26 | Passkey endpoints are used to find accounts or to block sign-in | Separate bounded limits for sign-ins and registrations, one of each per session. **No rate limiting**: the application must add it. | partly mitigated |
 | T27 | Stored passkeys are tampered with, brought back after removal, or a cloned answer is accepted | Owner-only file; every check reads the database, so removal reaches other processes; a counting authenticator whose counter did not advance is refused. Not encrypted or tamper-evident; restoring an old copy restores removed passkeys; synced passkeys do not count. | tested (`forma-passkeys` `passkeys`) |
 | T28 | A session is guessed, fixed before sign-in, stolen from storage, kept too long, or ended by another site | 256-bit secret, digest stored; new secret at sign-in; idle and total limits on the database clock, rollback ends all; `Secure` `HttpOnly` `SameSite` cookie; logout needs a form token. A stolen cookie works until it ends; database write access defeats this. | tested (`sessions_contract`, run in `quality`) |
+| T29 | A stolen or old refresh token is replayed, used by another client, or outlives access | Digest stored; single use, atomic; reuse ends the family; bound to client, scope and session; access re-checked by the application each time. A stolen token used before its owner's next refresh works until then. Not yet served by a token endpoint. | tested (`sessions_contract`) |
 
 ## Explicit non-goals and limits
 
