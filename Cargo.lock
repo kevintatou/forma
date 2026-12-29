@@ -1246,6 +1246,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "forma-sessions"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "postgres",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "forma-sqlite"
 version = "0.1.0"
 dependencies = [

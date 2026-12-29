@@ -39,10 +39,10 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo build --workspace --all-targets --all-features --locked
       - run: cargo test --workspace --all-features --locked
-      - name: Verify saved journeys against Postgres
+      - name: Verify saved journeys and sessions against Postgres
         env:
           FORMA_POSTGRES_URL: postgres://postgres:ci-only-not-a-secret@127.0.0.1:5432/postgres
-        run: cargo test -p forma-postgres --locked -- --ignored
+        run: cargo test -p forma-postgres -p forma-sessions --locked -- --ignored
       - name: Verify and report named native preview slices
         shell: bash
         run: |
