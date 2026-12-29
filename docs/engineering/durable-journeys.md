@@ -1,4 +1,4 @@
-# Saved synthetic journeys (`forma-sqlite`)
+# Saved synthetic journeys (`forma-sqlite`, `forma-postgres`)
 
 Optional crate. A mock external sign-in that is waiting survives an application
 restart. Development and test use only; it is not part of the `v0.1.0` tag.
@@ -27,3 +27,15 @@ file, no schema migration, no provider cancellation, no OIDC request
 persistence and no real provider. Database calls block the calling thread. One
 local file; not a distributed store. SQLite is compiled from source, so a C
 compiler is required.
+
+## Postgres
+
+`forma-postgres` behaves the same way for instances sharing one database, using
+the database clock for deadlines. Connections are not encrypted, so only a
+database on this machine is accepted. No schema migration or connection pool.
+
+```sh
+docker run --rm -d -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=local postgres:17
+FORMA_POSTGRES_URL=postgres://postgres:local@127.0.0.1:5432/postgres \
+  cargo test -p forma-postgres -- --ignored
+```

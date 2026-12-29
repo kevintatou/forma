@@ -9,14 +9,11 @@
 //! returned. An attempt interrupted during a provider call cannot be resumed
 //! and is removed when it expires.
 
-use forma::{
-    JourneyError, LocalClient, ProviderProgress, SyntheticExternalProvider, SyntheticIdentity,
-};
+use forma::{JourneyError, LocalClient, ProviderProgress, SyntheticExternalProvider};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
-use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{self, Read},
+    fs::{self, OpenOptions},
+    io,
     num::NonZeroU32,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
@@ -30,88 +27,10 @@ const FORMAT: i64 = 1;
 /// Small wall-clock corrections tolerated before waiting journeys are discarded.
 const CLOCK_TOLERANCE_MS: i64 = 2_000;
 
-/// Provider state that can be written down and read back after a restart.
-pub trait DurableCheckpoint: Sized {
-    fn encode(&self) -> Vec<u8>;
-    /// Return `None` for bytes this version does not understand.
-    fn decode(bytes: &[u8]) -> Option<Self>;
-}
-
-/// The pending-poll count used by [`forma::MockEid`].
-impl DurableCheckpoint for u8 {
-    fn encode(&self) -> Vec<u8> {
-        vec![*self]
-    }
-
-    fn decode(bytes: &[u8]) -> Option<Self> {
-        match bytes {
-            [value] => Some(*value),
-            _ => None,
-        }
-    }
-}
+pub use forma_durable::{DurableBinding, DurableCheckpoint, DurableProgress, DurableTicket};
 
 fn unavailable<E>(_: E) -> JourneyError {
     JourneyError::StateUnavailable
-}
-
-macro_rules! secret {
-    ($(#[$doc:meta])* $name:ident) => {
-        $(#[$doc])*
-        #[derive(Clone, Eq, PartialEq)]
-        pub struct $name([u8; 32]);
-
-        impl $name {
-            /// The value to keep server side. Treat it as a credential.
-            pub fn to_secret(&self) -> String {
-                self.0.iter().map(|byte| format!("{byte:02x}")).collect()
-            }
-
-            pub fn from_secret(value: &str) -> Option<Self> {
-                if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return None;
-                }
-                let mut bytes = [0; 32];
-                for (index, byte) in bytes.iter_mut().enumerate() {
-                    *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).ok()?;
-                }
-                Some(Self(bytes))
-            }
-
-            fn random() -> Result<Self, JourneyError> {
-                let mut bytes = [0; 32];
-                File::open("/dev/urandom")
-                    .and_then(|mut file| file.read_exact(&mut bytes))
-                    .map_err(unavailable)?;
-                Ok(Self(bytes))
-            }
-
-            fn digest(&self) -> Vec<u8> {
-                Sha256::digest(self.0).to_vec()
-            }
-        }
-    };
-}
-
-secret!(
-    /// Ties a journey to the caller that started it, for example a server-side
-    /// session. It is not a cookie or a network credential.
-    DurableBinding
-);
-secret!(
-    /// Continuation for one waiting journey. Each use replaces it.
-    DurableTicket
-);
-
-impl DurableBinding {
-    pub fn generate() -> Result<Self, JourneyError> {
-        Self::random()
-    }
-}
-
-pub enum DurableProgress {
-    Waiting(DurableTicket),
-    Completed(SyntheticIdentity),
 }
 
 type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;

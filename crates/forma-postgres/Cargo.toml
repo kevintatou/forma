@@ -1,0 +1,17 @@
+[package]
+name = "forma-postgres"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Optional Postgres storage for Forma's synthetic journeys (not published)"
+publish = false
+
+[dependencies]
+forma = { version = "0.1.0", path = "../forma" }
+forma-durable = { version = "0.1.0", path = "../forma-durable" }
+postgres = { version = "0.19", default-features = false }
+
+[lints]
+workspace = true

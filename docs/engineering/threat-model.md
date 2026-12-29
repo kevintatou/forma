@@ -49,6 +49,7 @@ Status values: **tested** means an automated test exercises it today; **planned*
 | T21 | A policy error turns into a permit | The Cedar adapter denies on any evaluation error. | tested (`cedar_contract`) |
 | T22 | A saved waiting journey is replayed, hijacked or extended after a restart | Single-use tickets consumed before the provider call; binding, client, version and deadline rechecked; a clock seen going back discards waiting journeys (an unobserved step back can still lengthen a deadline); owner-only file with digested secrets. Not encrypted and not tamper-evident: write access to the file defeats it. Added after the owner's 2026-12-28 review. | tested (`durable_contract`) |
 | T23 | The recording or a generated test leaks data, or injects code | Only the code-owned role or attribute name is recorded (owner choice, 2026-12-28), never its value; names are restricted to ASCII letters, digits, `-`, `_`, `.` when written and when read. | tested (`replay_contract`) |
+| T24 | Saved journeys in Postgres are intercepted, replayed, completed twice or extended | Only a local database is accepted (no transport encryption); one lock per store, single-use tickets, database clock read after the lock, rollback discards waiting journeys; digested secrets. Anyone with database write access defeats it. | tested (`postgres_contract`, run in `quality`) |
 
 ## Explicit non-goals and limits
 
