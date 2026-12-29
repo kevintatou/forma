@@ -35,6 +35,18 @@ exceptions = [
   { crate = "foldhash@0.1.5", allow = ["Zlib"] },
   { crate = "foldhash@0.2.0", allow = ["Zlib"] },
   { crate = "ar_archive_writer@0.5.5", allow = ["Apache-2.0 WITH LLVM-exception"] },
+  # Owner-approved 2026-12-29 for the passkey library only (webauthn-rs and the
+  # packages from the same project), used by the optional forma-passkeys crate.
+  # MPL-2.0 is file-level copyleft: changes to these files must be published
+  # under MPL-2.0, and binary distributions must say where the source is.
+  # webauthn-authenticator-rs (same project, MPL-2.0) is a test-only software
+  # passkey; dev-dependencies are outside this check, so it has no entry.
+  # Re-review on version change. https://spdx.org/licenses/MPL-2.0.html
+  { crate = "webauthn-rs@0.6.3", allow = ["MPL-2.0"] },
+  { crate = "webauthn-rs-core@0.6.3", allow = ["MPL-2.0"] },
+  { crate = "webauthn-rs-proto@0.6.3", allow = ["MPL-2.0"] },
+  { crate = "webauthn-attestation-ca@0.6.3", allow = ["MPL-2.0"] },
+  { crate = "crypto-glue@0.2.3", allow = ["MPL-2.0"] },
 ]
 
 [bans]

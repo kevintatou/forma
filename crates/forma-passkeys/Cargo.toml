@@ -1,0 +1,20 @@
+[package]
+name = "forma-passkeys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Optional passkey registration and sign-in for Forma applications (not published)"
+publish = false
+
+[dependencies]
+getrandom = "0.3"
+sha2 = "0.10"
+webauthn-rs = { version = "=0.6.3", default-features = false }
+
+[dev-dependencies]
+webauthn-authenticator-rs = { version = "=0.6.3", default-features = false, features = ["softpasskey"] }
+
+[lints]
+workspace = true
