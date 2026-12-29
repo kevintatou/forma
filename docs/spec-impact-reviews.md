@@ -37,3 +37,7 @@ Owner decisions recorded on 2026-12-23 in issue #7. Prior approved requirements 
 | 20 Identity Inspector | 06 visualization and checkpoints; 07 claims; 08 policy; 17 inspect; 19 simulation; 21 safe replay; 27 observability. | Record compatible requirements; implementation and verification tracked separately. |
 
 No material amendment to earlier specifications is proposed. Rust-first, secure defaults, engine independence and bounded preview gates remain unchanged. No concrete external policy adapter, remote extension transport, or real e-ID integration is selected by this change.
+
+## Workshops 10, 13, 14, 25 — first beta designs
+
+Owner approved plain-language summaries on 2026-12-29. 10 and 14 build on 06 (flows) and 19 (simulation); 13 on 07 (tokens) and 08 (policy); 25 on 07. No earlier requirement is amended. BankID and library facts still need checking against current official documentation before implementation.
