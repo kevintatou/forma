@@ -59,3 +59,23 @@ fn write_fixtures() {
         .unwrap();
     }
 }
+
+const REFUSED: &str = "flow 1 login required\ncomponent 1 1 run accepted 0\ncomponent 1 2 run rejected 0 policy_attribute_mismatch\ncondition 1 2 account_active\n";
+
+#[test]
+fn a_policy_refusal_becomes_a_test_naming_only_the_rule() {
+    let source = regression_source(REFUSED).unwrap().1;
+    assert!(source.contains("fn refused_by_account_active()"));
+    assert!(source.contains("sign_in_breaking(\"account_active\")"));
+}
+
+#[test]
+fn a_misplaced_or_unsafe_condition_is_rejected() {
+    for trace in [
+        "condition 1 2 account_active\n".to_string(),
+        REFUSED.replace("account_active", "a\"); panic!(\""),
+        REFUSED.replace("policy_attribute_mismatch", "extension_rejected"),
+    ] {
+        assert!(regression_source(&trace).is_err(), "{trace}");
+    }
+}

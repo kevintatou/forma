@@ -28,8 +28,15 @@ const REQUIRE_ADDITIONAL_CHECK: bool = false;
 // Change this to false to see the sign-in policy deny in the Inspector.
 const ACCOUNT_ACTIVE: bool = true;
 
+// The synthetic facts the policy looks at.
+#[derive(Clone, Copy)]
+struct Facts {
+    member: bool,
+    account_active: bool,
+}
+
 // A code-owned role + attribute policy over fixed synthetic facts.
-fn sign_in_policy(account_active: bool) -> Result<impl SyntheticCheck, PolicyError> {
+fn sign_in_policy(facts: Facts) -> Result<impl SyntheticCheck, PolicyError> {
     let sign_in = PolicyAction::new("sign-in")?;
     let policy = NativePolicy::new(sign_in.clone())
         .require_role("member")?
@@ -38,9 +45,11 @@ fn sign_in_policy(account_active: bool) -> Result<impl SyntheticCheck, PolicyErr
         sign_in,
         policy,
         move |client: &ClientId, subject: &SyntheticIdentity, action: &PolicyAction| {
-            SyntheticPolicyFacts::new(client, subject, action)
-                .with_role("member")?
-                .with_attribute("account_active", PolicyValue::Bool(account_active))
+            let mut known = SyntheticPolicyFacts::new(client, subject, action);
+            if facts.member {
+                known = known.with_role("member")?;
+            }
+            known.with_attribute("account_active", PolicyValue::Bool(facts.account_active))
         },
     ))
 }
@@ -76,15 +85,16 @@ fn membership(profile: bool) -> Result<SyntheticClaims, LocalError> {
 }
 
 fn application(address: std::net::SocketAddr) -> Result<LocalApplication<impl SyntheticAuthentication>, Box<dyn std::error::Error>> {
-    application_with(address, ACCOUNT_ACTIVE)
+    let facts = Facts { member: true, account_active: ACCOUNT_ACTIVE };
+    application_with(address, facts)
 }
 
-fn application_with(address: std::net::SocketAddr, account_active: bool) -> Result<LocalApplication<impl SyntheticAuthentication>, Box<dyn std::error::Error>> {
+fn application_with(address: std::net::SocketAddr, facts: Facts) -> Result<LocalApplication<impl SyntheticAuthentication>, Box<dyn std::error::Error>> {
     let flow = SyntheticFlow::new(Login).named("Synthetic login")?
         .then(SyntheticSubjectCheck).named("Verify synthetic subject")?
         .then_if(|_, _| Ok(REQUIRE_ADDITIONAL_CHECK), SyntheticSubjectCheck)
         .named("Additional synthetic check")?
-        .then(sign_in_policy(account_active)?).named("Sign-in policy")?;
+        .then(sign_in_policy(facts)?).named("Sign-in policy")?;
     let mut app = LocalApplication::new(flow);
     app.register(
         LocalClient::new(
@@ -105,6 +115,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
+// Tests written by `forma inspect --regression`.
+#[cfg(test)]
+mod regressions;
+
 // `forma test` runs these without a server, browser or external service.
 #[cfg(test)]
 mod tests {
@@ -124,7 +138,8 @@ mod tests {
 
     fn sign_in(account_active: bool, client: &str, redirect: &str) -> Result<(), LocalError> {
         let address = "127.0.0.1:4100".parse().unwrap();
-        let app = application_with(address, account_active).unwrap();
+        let facts = Facts { member: true, account_active };
+        let app = application_with(address, facts).unwrap();
         let client = ClientId::new(client)?;
         ready(app.authenticate_synthetic(&client, redirect)).map(|_| ())
     }

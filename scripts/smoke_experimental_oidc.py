@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
         attempt = ("denied-" if denied else "") + ("resumed-" if resumed else "") + (expected_tier if should_pass else "mismatch-" + expected_tier)
         first_deadline = deadline if attempt == "gold" else None
         remaining(first_deadline)
-        with (work / f"dev-{attempt}.log").open("w+") as log:
+        with (work / f"dev-{attempt}.log").open("a+", errors="replace") as log:
             start = time.monotonic()
             server = subprocess.Popen([str(cli), "dev"] + (["--mock-external"] if resumed else []), cwd=project, env=env,
                                       stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -507,6 +507,25 @@ with tempfile.TemporaryDirectory(prefix="forma-oidc-smoke-") as directory:
     source.write_text(edited.replace(active, "const ACCOUNT_ACTIVE: bool = false;"))
     run(["cargo", "build", "--locked"], project)
     verify_login("silver", denied=True)
+
+    # The refusal becomes a test that runs the developer's own rules, and it
+    # catches the rule being removed.
+    run([str(cli), "inspect", "--regression"], project)
+    if "fn refused_by_account_active()" not in (project / "src/regressions.rs").read_text():
+        raise RuntimeError("No regression test was written for the refusing rule")
+    run([str(cli), "test"], project)
+    ruled = source.read_text()
+    rule = '.require_attribute("account_active", PolicyValue::Bool(true))'
+    if ruled.count(rule + "?;") != 1:
+        raise RuntimeError("Starter must expose exactly one attribute rule")
+    source.write_text(ruled.replace(rule + "?;", ";").replace('.require_role("member")?\n        ;', '.require_role("member")?;'))
+    without = subprocess.run(["cargo", "test", "--locked", "refused_by_account_active"],
+                             cwd=project, env=env, capture_output=True, text=True)
+    # It must compile and then fail in the generated test itself.
+    if without.returncode == 0 or "refused_by_account_active ... FAILED" not in without.stdout:
+        raise RuntimeError("Removing the rule did not fail the generated test:\n" + without.stdout + without.stderr)
+    source.write_text(ruled)
+    print("Generated rule regression test passed, and failed once the rule was removed.")
 
     # The local reader never echoes corrupt or free-form trace data.
     latest = sorted((project / ".forma-preview").glob("run-*.events"))[-1]
