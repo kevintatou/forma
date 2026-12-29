@@ -14,13 +14,22 @@
   takes its place.
 
 ## What it does not do yet
-- **Passkeys are kept in memory.** A restart forgets them.
+- With `Passkeys::new`, a restart forgets passkeys. `Passkeys::persistent`
+  keeps them in a local SQLite file (one host; no Postgres, no schema migration
+  yet). Challenges and invitations are always in memory, so finishing one must
+  reach the process that started it.
 - It is not part of a `forma new` application, and it has no browser screens or
   Inspector trace. Tests use a software passkey, not a real browser or device.
 - No rate limiting. Starting a sign-in for a named account reveals whether the
   account has a passkey, and many sessions can fill the sign-in limit (1024)
   for up to five minutes.
 - Removing a passkey does not end application sessions already issued.
+
+## The saved file
+Only public credential data and account names are stored, unencrypted, in an
+owner-only file. Nothing detects edits: whoever can write the file can add
+their own passkey to any account. Restoring an old copy brings back removed
+passkeys.
 
 ## Using it
 Session values passed to `Session::new` must be secret and random, such as an
