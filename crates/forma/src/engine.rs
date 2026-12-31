@@ -26,6 +26,8 @@ pub enum Capability {
     OidcProfile,
     /// Local OIDC issuer, endpoint locations and public signing key.
     OidcMetadata,
+    /// The `refresh_token` grant, with rotation and reuse detection.
+    RefreshToken,
 }
 
 impl fmt::Display for Capability {
@@ -36,6 +38,7 @@ impl fmt::Display for Capability {
             Self::IdToken => "ID token",
             Self::OidcProfile => "OIDC profile scope",
             Self::OidcMetadata => "OIDC metadata",
+            Self::RefreshToken => "refresh tokens",
         })
     }
 }
@@ -464,6 +467,16 @@ pub trait ProtocolEngine: Send + Sync {
         &self,
         exchange: CodeExchange,
     ) -> impl Future<Output = Result<IssuedTokens, EngineError>> + Send;
+
+    /// Exchange a refresh token for new tokens; unsupported by default.
+    fn refresh(
+        &self,
+        client: &ClientId,
+        refresh_token: &str,
+    ) -> impl Future<Output = Result<IssuedTokens, EngineError>> + Send {
+        let _ = (client, refresh_token);
+        std::future::ready(Err(EngineError::Unsupported(Capability::RefreshToken)))
+    }
 }
 
 /// Wraps an engine and refuses requests it has not advertised support for.
@@ -508,6 +521,9 @@ impl<E: ProtocolEngine> GuardedEngine<E> {
         if request.wants_profile_scope() {
             self.require(Capability::OidcProfile)?;
         }
+        if request.wants_offline_access() {
+            self.require(Capability::RefreshToken)?;
+        }
         self.engine.authorize(request).await
     }
 
@@ -515,5 +531,14 @@ impl<E: ProtocolEngine> GuardedEngine<E> {
         self.require(Capability::AuthorizationCode)?;
         self.require(Capability::PkceS256)?;
         self.engine.exchange(exchange).await
+    }
+
+    pub async fn refresh(
+        &self,
+        client: &ClientId,
+        refresh_token: &str,
+    ) -> Result<IssuedTokens, EngineError> {
+        self.require(Capability::RefreshToken)?;
+        self.engine.refresh(client, refresh_token).await
     }
 }

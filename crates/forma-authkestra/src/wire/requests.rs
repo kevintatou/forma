@@ -28,6 +28,8 @@ const TOKEN_FIELDS: &[&str] = &[
     "code_verifier",
 ];
 
+const REFRESH_FIELDS: &[&str] = &["grant_type", "client_id", "refresh_token"];
+
 /// Decode exactly the known fields. The URL decoder is permissive about
 /// malformed escapes and duplicate keys, so check both before using values.
 fn fields(raw: &[u8], allowed: &[&str]) -> Result<BTreeMap<String, String>, EngineError> {
@@ -93,6 +95,7 @@ pub struct AuthorizationQuery {
     nonce: Nonce,
     challenge: PkceChallenge,
     profile: bool,
+    offline: bool,
 }
 
 impl AuthorizationQuery {
@@ -103,11 +106,22 @@ impl AuthorizationQuery {
         if fields["response_type"] != "code" || fields["code_challenge_method"] != "S256" {
             return Err(EngineError::InvalidRequest);
         }
-        let profile = match fields["scope"].as_str() {
-            "openid" => false,
-            "openid profile" | "profile openid" => true,
-            _ => return Err(EngineError::InvalidRequest),
-        };
+        // `openid` once, optionally `profile` and `offline_access`, any order.
+        let (mut openid, mut profile, mut offline) = (false, false, false);
+        for scope in fields["scope"].split(' ') {
+            let seen = match scope {
+                "openid" => &mut openid,
+                "profile" => &mut profile,
+                "offline_access" => &mut offline,
+                _ => return Err(EngineError::InvalidRequest),
+            };
+            if std::mem::replace(seen, true) {
+                return Err(EngineError::InvalidRequest);
+            }
+        }
+        if !openid {
+            return Err(EngineError::InvalidRequest);
+        }
         let state = &fields["state"];
         if state.len() > 256 || !state.bytes().all(|byte| byte.is_ascii_graphic()) {
             return Err(EngineError::InvalidRequest);
@@ -119,6 +133,7 @@ impl AuthorizationQuery {
             nonce: Nonce::new(&fields["nonce"])?,
             challenge: PkceChallenge::s256(&fields["code_challenge"])?,
             profile,
+            offline,
         })
     }
 
@@ -137,6 +152,7 @@ impl AuthorizationQuery {
             || self.redirect() != client.redirect().as_str()
             || !client.scopes().contains(&LocalScope::OpenId)
             || (self.profile && !client.scopes().contains(&LocalScope::Profile))
+            || (self.offline && !client.scopes().contains(&LocalScope::OfflineAccess))
         {
             return Err(EngineError::InvalidRequest);
         }
@@ -157,6 +173,9 @@ impl AuthorizationQuery {
             .with_nonce(self.nonce);
         if self.profile {
             request = request.with_profile_scope();
+        }
+        if self.offline {
+            request = request.with_offline_access();
         }
         let code = engine.authorize(request).await?;
         let mut location = Url::parse(redirect).map_err(|_| EngineError::Failed)?;
@@ -182,4 +201,33 @@ pub fn parse_token_form(raw: &[u8]) -> Result<CodeExchange, EngineError> {
     let code = AuthorizationCode::new(&fields["code"])?;
     let verifier = PkceVerifier::new(&fields["code_verifier"])?;
     Ok(CodeExchange::new(client, redirect.as_str(), code, verifier))
+}
+
+/// One accepted token request. Not printable: it holds a code or token.
+pub enum TokenForm {
+    Code(CodeExchange),
+    Refresh {
+        client: ClientId,
+        refresh_token: String,
+    },
+}
+
+/// Like [`parse_token_form`], and also the public-client refresh form. A
+/// refresh cannot ask for a different scope. The host must pass a refresh only
+/// to an engine that supports it.
+pub fn parse_token_request(raw: &[u8]) -> Result<TokenForm, EngineError> {
+    let Ok(mut fields) = fields(raw, REFRESH_FIELDS) else {
+        return parse_token_form(raw).map(TokenForm::Code);
+    };
+    if fields["grant_type"] != "refresh_token" {
+        return Err(EngineError::InvalidRequest);
+    }
+    let client = ClientId::new(&fields["client_id"]).map_err(|_| EngineError::InvalidRequest)?;
+    let refresh_token = fields
+        .remove("refresh_token")
+        .ok_or(EngineError::InvalidRequest)?;
+    Ok(TokenForm::Refresh {
+        client,
+        refresh_token,
+    })
 }
