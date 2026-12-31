@@ -16,9 +16,11 @@ With the old passkey still on the device, the browser refuses to add another.
 The script downloads BankID's public test certificate and shows "Sign in with
 BankID (test)". To approve it you need the BankID app set to the test
 environment and a test BankID: follow
-<https://developers.bankid.com/test-portal/bankid-for-test>. The app then stops
-working with your real BankID until you reinstall it, so use a spare device if
-you have one. A BankID sign-in is its own user in the demo; it is not linked to
+<https://developers.bankid.com/test-portal/bankid-for-test>.
+
+**Use a spare phone or tablet.** Setting up test mode means uninstalling the
+BankID app, which removes the real BankID stored on that device; you would have
+to get a new one from your bank. A BankID sign-in is its own user in the demo; it is not linked to
 a passkey account.
 
 **Local demo only:** open sign-up, no rate limiting, one request at a time, no
