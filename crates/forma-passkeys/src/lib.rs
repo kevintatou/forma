@@ -9,7 +9,8 @@
 //! - User verification (PIN or biometrics) is required. Attestation is not.
 //!
 //! **Experimental.** With [`Passkeys::persistent`], passkeys are kept in a local
-//! SQLite file; challenges and invitations are always in memory. Starting a sign-in for a named account reveals whether that
+//! SQLite file, as are invitations; challenges are always in memory. Starting
+//! a sign-in for a named account reveals whether that
 //! account has a passkey: rate limit the endpoint that calls it.
 
 mod store;
@@ -21,7 +22,7 @@ use std::{
     fmt,
     path::Path,
     sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use webauthn_rs::prelude::{
     PasskeyAuthentication, PasskeyRegistration, Url, Uuid, Webauthn, WebauthnBuilder,
@@ -32,12 +33,14 @@ pub use webauthn_rs::prelude::{
     RequestChallengeResponse,
 };
 
-/// How long a challenge or invitation can be used.
+/// How long a challenge can be used.
 const CEREMONY_TTL: Duration = Duration::from_secs(300);
 /// How old a verification may be when adding or removing a passkey.
 const RECENT: Duration = Duration::from_secs(300);
 const MAX_PENDING: usize = 1024;
-const MAX_INVITATIONS: usize = 128;
+/// How long an invitation can be used: long enough to arrive by email.
+const INVITATION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+const MAX_INVITATIONS: i64 = 1_000;
 const MAX_ACCOUNTS: i64 = 10_000;
 const MAX_PER_ACCOUNT: i64 = 10;
 
@@ -163,16 +166,9 @@ struct Pending {
     ceremony: Ceremony,
 }
 
-struct Invited {
-    account: String,
-    epoch: i64,
-    expires: Instant,
-}
-
 struct State {
     db: Connection,
     pending: HashMap<[u8; 32], Pending>,
-    invitations: HashMap<[u8; 32], Invited>,
 }
 
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
@@ -181,6 +177,8 @@ pub struct Passkeys {
     webauthn: Webauthn,
     state: Mutex<State>,
     clock: Clock,
+    /// For invitations, which outlive the process.
+    wall: Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
 impl Passkeys {
@@ -199,7 +197,8 @@ impl Passkeys {
         origin: &str,
         path: impl AsRef<Path>,
     ) -> Result<Self, PasskeyError> {
-        Self::build(rp_id, origin, store::open(path.as_ref())?, Instant::now)
+        let db = store::open(path.as_ref())?;
+        Self::build(rp_id, origin, db, Instant::now, SystemTime::now)
     }
 
     /// Use a caller-controlled clock, for expiry tests.
@@ -208,7 +207,16 @@ impl Passkeys {
         origin: &str,
         clock: impl Fn() -> Instant + Send + Sync + 'static,
     ) -> Result<Self, PasskeyError> {
-        Self::build(rp_id, origin, store::memory()?, clock)
+        let (start, wall) = (clock(), SystemTime::now());
+        let clock = Arc::new(clock);
+        let moved = clock.clone();
+        Self::build(
+            rp_id,
+            origin,
+            store::memory()?,
+            move || clock(),
+            move || wall + moved().saturating_duration_since(start),
+        )
     }
 
     fn build(
@@ -216,6 +224,7 @@ impl Passkeys {
         origin: &str,
         db: Connection,
         clock: impl Fn() -> Instant + Send + Sync + 'static,
+        wall: impl Fn() -> SystemTime + Send + Sync + 'static,
     ) -> Result<Self, PasskeyError> {
         let origin = Url::parse(origin).map_err(|_| PasskeyError::Configuration)?;
         let local = origin.host_str() == Some("localhost");
@@ -230,9 +239,9 @@ impl Passkeys {
             state: Mutex::new(State {
                 db,
                 pending: HashMap::new(),
-                invitations: HashMap::new(),
             }),
             clock: Arc::new(clock),
+            wall: Arc::new(wall),
         })
     }
 
@@ -240,7 +249,6 @@ impl Passkeys {
         let mut state = self.state.lock().map_err(|_| PasskeyError::Unavailable)?;
         let now = (self.clock)();
         state.pending.retain(|_, pending| now < pending.expires);
-        state.invitations.retain(|_, invited| now < invited.expires);
         Ok((state, now))
     }
 
@@ -256,23 +264,20 @@ impl Passkeys {
         }
     }
 
-    /// Create an invitation for an account that cannot verify itself yet. The
-    /// application decides who may call this.
+    /// Create an invitation for an account that cannot verify itself yet. It
+    /// works once, for 24 hours, and replaces any earlier one for the account.
+    /// Anyone holding it can add a passkey, so the application decides who may
+    /// call this and must first be sure whom it is sending it to.
     pub fn invite(&self, account: &str) -> Result<Invitation, PasskeyError> {
         let secret = random()?;
-        let (mut state, now) = self.lock()?;
-        if state.invitations.len() >= MAX_INVITATIONS {
-            return Err(PasskeyError::Full);
-        }
-        let epoch = store::epoch(&state.db, account)?;
-        state.invitations.insert(
-            digest(&secret),
-            Invited {
-                account: account.into(),
-                epoch,
-                expires: now + CEREMONY_TTL,
-            },
-        );
+        let (mut state, _) = self.lock()?;
+        store::invite(
+            &mut state.db,
+            account,
+            &digest(&secret),
+            (self.wall)(),
+            INVITATION_TTL,
+        )?;
         Ok(Invitation(secret))
     }
 
@@ -332,14 +337,8 @@ impl Passkeys {
         let (mut state, now) = self.lock()?;
         // Checked first, so that a busy moment does not use up the invitation.
         make_room(&mut state, session, false)?;
-        let invited = state
-            .invitations
-            .remove(&digest(&invitation.0))
-            .ok_or(PasskeyError::Rejected)?;
-        if store::epoch(&state.db, &invited.account)? != invited.epoch {
-            return Err(PasskeyError::Rejected);
-        }
-        self.begin_registration(&mut state, now, session, &invited.account, false)
+        let account = store::redeem(&mut state.db, &digest(&invitation.0), (self.wall)())?;
+        self.begin_registration(&mut state, now, session, &account, false)
     }
 
     fn begin_registration(

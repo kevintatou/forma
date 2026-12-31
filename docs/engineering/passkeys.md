@@ -5,7 +5,9 @@
 
 ## What it enforces
 - A passkey is added only for an account verified in the same browser session
-  within five minutes, or with a single-use invitation.
+  within five minutes, or with a single-use invitation. An invitation lasts 24
+  hours, survives restarts (stored as a digest) and replaces earlier ones.
+  Opening it uses it up, even if adding the passkey then fails.
 - A passkey belongs to one account, and a returned user handle must match it.
 - Challenges are single use, expire after five minutes and are tied to the
   session. Starting again in a session replaces the earlier challenge.
@@ -16,8 +18,8 @@
 ## What it does not do yet
 - With `Passkeys::new`, a restart forgets passkeys. `Passkeys::persistent`
   keeps them in a local SQLite file (one host; no Postgres, no schema migration
-  yet). Challenges and invitations are always in memory, so finishing one must
-  reach the process that started it.
+  yet). Challenges are always in memory, so finishing one must reach the process
+  that started it.
 - It is not part of a `forma new` application, and it has no browser screens or
   Inspector trace. Tests use a software passkey, not a real browser or device.
 - No rate limiting. Starting a sign-in for a named account reveals whether the

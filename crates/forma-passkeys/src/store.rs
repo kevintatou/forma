@@ -2,9 +2,12 @@
 //! credential data is stored. Every answer is read from the database, so
 //! processes sharing a file see each other's removals.
 
-use crate::{MAX_ACCOUNTS, MAX_PER_ACCOUNT, PasskeyError};
+use crate::{MAX_ACCOUNTS, MAX_INVITATIONS, MAX_PER_ACCOUNT, PasskeyError};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use webauthn_rs::prelude::{AuthenticationResult, Passkey, Uuid};
 
 fn unavailable<E>(_: E) -> PasskeyError {
@@ -17,6 +20,10 @@ CREATE TABLE IF NOT EXISTS accounts (
 );
 CREATE TABLE IF NOT EXISTS passkeys (
     id BLOB PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(name), data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS invitations (
+    secret BLOB PRIMARY KEY, account TEXT NOT NULL, epoch INTEGER NOT NULL,
+    created INTEGER NOT NULL, expires INTEGER NOT NULL
 );
 PRAGMA user_version = 1;
 ";
@@ -233,4 +240,77 @@ pub(crate) fn remove(db: &mut Connection, account: &str, id: &[u8]) -> Result<()
     )
     .map_err(unavailable)?;
     tx.commit().map_err(unavailable)
+}
+
+/// A clock this far behind an invitation's creation cannot be trusted.
+const CLOCK_TOLERANCE_MS: i64 = 2_000;
+
+fn millis(time: SystemTime) -> Result<i64, PasskeyError> {
+    i64::try_from(
+        time.duration_since(UNIX_EPOCH)
+            .map_err(unavailable)?
+            .as_millis(),
+    )
+    .map_err(unavailable)
+}
+
+pub(crate) fn invite(
+    db: &mut Connection,
+    account: &str,
+    secret: &[u8],
+    now: SystemTime,
+    ttl: Duration,
+) -> Result<(), PasskeyError> {
+    let now = millis(now)?;
+    let expires = now.saturating_add(i64::try_from(ttl.as_millis()).map_err(unavailable)?);
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(unavailable)?;
+    tx.execute(
+        "DELETE FROM invitations WHERE account = ?1 OR expires <= ?2",
+        params![account, now],
+    )
+    .map_err(unavailable)?;
+    let count: i64 = tx
+        .query_row("SELECT COUNT(*) FROM invitations", [], |row| row.get(0))
+        .map_err(unavailable)?;
+    if count >= MAX_INVITATIONS {
+        return Err(PasskeyError::Full);
+    }
+    let epoch = epoch(&tx, account)?;
+    tx.execute(
+        "INSERT INTO invitations (secret, account, epoch, created, expires)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![secret, account, epoch, now, expires],
+    )
+    .map_err(unavailable)?;
+    tx.commit().map_err(unavailable)
+}
+
+/// Use up an invitation and return its account.
+pub(crate) fn redeem(
+    db: &mut Connection,
+    secret: &[u8],
+    now: SystemTime,
+) -> Result<String, PasskeyError> {
+    let now = millis(now)?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(unavailable)?;
+    let (account, started_at, created, expires): (String, i64, i64, i64) = tx
+        .query_row(
+            "DELETE FROM invitations WHERE secret = ?1
+             RETURNING account, epoch, created, expires",
+            [secret],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()
+        .map_err(unavailable)?
+        .ok_or(PasskeyError::Rejected)?;
+    let current = epoch(&tx, &account)?;
+    tx.commit().map_err(unavailable)?;
+    if now >= expires || now < created - CLOCK_TOLERANCE_MS || current != started_at {
+        return Err(PasskeyError::Rejected);
+    }
+    Ok(account)
 }
