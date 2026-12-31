@@ -186,6 +186,7 @@ pub struct AuthorizationRequest {
     challenge: PkceChallenge,
     id_token: bool,
     profile_scope: bool,
+    offline_access: bool,
     nonce: Option<Nonce>,
 }
 
@@ -203,6 +204,7 @@ impl AuthorizationRequest {
             challenge,
             id_token: false,
             profile_scope: false,
+            offline_access: false,
             nonce: None,
         }
     }
@@ -234,6 +236,17 @@ impl AuthorizationRequest {
 
     pub fn wants_profile_scope(&self) -> bool {
         self.profile_scope
+    }
+
+    /// Ask for a refresh token. Engines without refresh support refuse it.
+    #[must_use]
+    pub fn with_offline_access(mut self) -> Self {
+        self.offline_access = true;
+        self
+    }
+
+    pub fn wants_offline_access(&self) -> bool {
+        self.offline_access
     }
 
     pub fn nonce(&self) -> Option<&Nonce> {
@@ -375,6 +388,7 @@ impl BearerTokenMetadata {
 pub struct IssuedTokens {
     access_token: String,
     id_token: Option<String>,
+    refresh_token: Option<String>,
     bearer_metadata: Option<BearerTokenMetadata>,
 }
 
@@ -383,8 +397,19 @@ impl IssuedTokens {
         Self {
             access_token: access_token.into(),
             id_token,
+            refresh_token: None,
             bearer_metadata: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_refresh_token(mut self, token: impl Into<String>) -> Self {
+        self.refresh_token = Some(token.into());
+        self
+    }
+
+    pub fn refresh_token(&self) -> Option<&str> {
+        self.refresh_token.as_deref()
     }
 
     /// Add verified response metadata supplied by the adapter. Engines that

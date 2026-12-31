@@ -23,3 +23,13 @@
 - One database lock serializes every request, which limits throughput.
 - Revoking sessions does not end access tokens already issued.
 - Anyone who can write the database can create or extend sessions.
+
+## Refresh tokens in the protocol engine
+`AuthkestraEngine::new_with_refresh` turns on the engine's refresh grant for
+clients asking for `offline_access`. Its store adds reuse detection, a 12 hour
+limit per sign-in, an application access check on every refresh, and
+`revoke_refresh` for logout. It is separate from `forma-sessions`: it is held in
+memory, and the application must call `revoke_refresh` itself on logout.
+
+**The HTTP token endpoint does not accept `refresh_token` yet**, and discovery
+does not advertise it.
