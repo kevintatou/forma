@@ -9,7 +9,7 @@ description = "Optional passkey registration and sign-in for Forma applications 
 publish = false
 
 [dependencies]
-getrandom = "0.3"
+getrandom = "0.4"
 rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
 serde_json = "1"
 sha2 = "0.10"
