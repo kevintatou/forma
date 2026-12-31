@@ -1,0 +1,20 @@
+[package]
+name = "forma-bankid"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Swedish BankID sign-in against the BankID test environment only (not published)"
+publish = false
+
+[dependencies]
+getrandom = "0.3"
+hmac = "0.12"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
+
+[lints]
+workspace = true
