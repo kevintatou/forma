@@ -1,6 +1,12 @@
-use forma_passkeys::{PasskeyError, Passkeys, PublicKeyCredential, Session, Verification};
+use forma_passkeys::{
+    NotHandled, PasskeyError, Passkeys, PublicKeyCredential, RecoveryMethod, RecoveryStage,
+    Session, Verification,
+};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use webauthn_authenticator_rs::{
@@ -211,12 +217,12 @@ fn another_accounts_passkey_cannot_answer_the_challenge() {
 
 #[test]
 fn a_removed_passkey_stops_working_everywhere() {
-    let (passkeys, _) = service();
+    let (passkeys, _, _, _) = recoverable();
     let mut device = enrolled(&passkeys, "ada");
     let verified = sign_in(&passkeys, "ada", &mut device).unwrap();
     let (ticket, challenge) = passkeys.start_sign_in(session("b"), "ada").unwrap();
     let response = device.do_authentication(origin(), challenge).unwrap();
-    let invitation = passkeys.invite("ada").unwrap();
+    let invitation = passkeys.invite_recovery("ada").unwrap();
     let mine = passkeys.passkeys(session("a"), &verified).unwrap();
     passkeys.remove(session("a"), &verified, &mine[0]).unwrap();
     assert!(
@@ -322,10 +328,10 @@ fn a_passkey_survives_a_restart() {
 #[test]
 fn removal_is_seen_by_another_process_sharing_the_file() {
     let path = file("shared");
-    let (first, second) = (open(&path), open(&path));
+    let (first, second) = (open(&path), open(&path).on_recovery(|_| Ok(())));
     let mut device = enrolled(&first, "ada");
     let verified = sign_in(&first, "ada", &mut device).unwrap();
-    let invitation = second.invite("ada").unwrap();
+    let invitation = second.invite_recovery("ada").unwrap();
     let (ticket, challenge) = second.start_sign_in(session("b"), "ada").unwrap();
     let response = device.do_authentication(origin(), challenge).unwrap();
     let mine = first.passkeys(session("a"), &verified).unwrap();
@@ -423,4 +429,219 @@ fn an_invitation_survives_a_restart() {
             .is_ok()
     );
     std::fs::remove_file(path).unwrap();
+}
+
+/// Whether the account's challenge accepts this device at all.
+fn accepted(passkeys: &Passkeys, account: &str, device: &mut Device) -> bool {
+    let (ticket, challenge) = passkeys.start_sign_in(session("a"), account).unwrap();
+    device
+        .do_authentication(origin(), challenge)
+        .is_ok_and(|response| {
+            passkeys
+                .finish_sign_in(session("a"), ticket, &response)
+                .is_ok()
+        })
+}
+
+type Events = Arc<Mutex<Vec<(String, RecoveryMethod, RecoveryStage)>>>;
+
+/// A service whose application records recovery events, and can be made to fail.
+fn recoverable() -> (Passkeys, Arc<Mutex<Duration>>, Events, Arc<AtomicBool>) {
+    let (passkeys, offset) = service();
+    let events: Events = Arc::default();
+    let broken = Arc::new(AtomicBool::new(false));
+    let (seen, fails) = (events.clone(), broken.clone());
+    let passkeys = passkeys.on_recovery(move |event| {
+        if fails.load(Ordering::SeqCst) {
+            return Err(NotHandled);
+        }
+        seen.lock()
+            .unwrap()
+            .push((event.account.into(), event.method, event.stage));
+        Ok(())
+    });
+    (passkeys, offset, events, broken)
+}
+
+fn codes(passkeys: &Passkeys, account: &str) -> Vec<String> {
+    let verified = passkeys.verified_by_application(session("a"), account);
+    passkeys
+        .new_recovery_codes(session("a"), &verified)
+        .unwrap()
+        .codes()
+        .to_vec()
+}
+
+fn recover(passkeys: &Passkeys, code: &str) -> Result<Device, PasskeyError> {
+    let mut new = device();
+    let (ticket, challenge) = passkeys.start_code_recovery(session("a"), "ada", code)?;
+    let response = new.do_registration(origin(), challenge).unwrap();
+    passkeys.finish_registration(session("a"), ticket, &response)?;
+    Ok(new)
+}
+
+#[test]
+fn a_recovery_code_adds_a_passkey_once_and_tells_the_application() {
+    let (passkeys, _, events, _) = recoverable();
+    let mut old = enrolled(&passkeys, "ada");
+    let codes = codes(&passkeys, "ada");
+    assert_eq!(codes.len(), 10);
+    let earlier = sign_in(&passkeys, "ada", &mut old).unwrap();
+
+    // Case and dashes do not matter.
+    let typed = codes[0].to_ascii_uppercase().replace('-', " ");
+    let mut new = recover(&passkeys, &typed).unwrap();
+
+    sign_in(&passkeys, "ada", &mut new).unwrap();
+    sign_in(&passkeys, "ada", &mut old).unwrap();
+    assert_eq!(
+        passkeys.passkeys(session("a"), &earlier).unwrap_err(),
+        PasskeyError::ReauthenticationRequired
+    );
+    assert_eq!(
+        *events.lock().unwrap(),
+        [
+            (
+                "ada".to_owned(),
+                RecoveryMethod::Code,
+                RecoveryStage::Started
+            ),
+            (
+                "ada".to_owned(),
+                RecoveryMethod::Code,
+                RecoveryStage::Completing
+            ),
+        ]
+    );
+    assert_eq!(
+        recover(&passkeys, &codes[0]).err(),
+        Some(PasskeyError::Rejected)
+    );
+}
+
+#[test]
+fn five_wrong_codes_block_even_a_right_one_for_an_hour() {
+    let (passkeys, offset, _, _) = recoverable();
+    enrolled(&passkeys, "ada");
+    let codes = codes(&passkeys, "ada");
+    for _ in 0..5 {
+        assert!(recover(&passkeys, "aaaa-aaaa-aaaa-aaaa").is_err());
+    }
+    assert_eq!(
+        recover(&passkeys, &codes[0]).err(),
+        Some(PasskeyError::Rejected)
+    );
+    *offset.lock().unwrap() = Duration::from_secs(3601);
+    recover(&passkeys, &codes[0]).unwrap();
+}
+
+#[test]
+fn new_codes_replace_old_ones_and_need_a_recent_verification() {
+    let (passkeys, offset, _, _) = recoverable();
+    enrolled(&passkeys, "ada");
+    let first = codes(&passkeys, "ada");
+    let second = codes(&passkeys, "ada");
+    assert!(recover(&passkeys, &first[0]).is_err());
+    recover(&passkeys, &second[0]).unwrap();
+
+    let verified = passkeys.verified_by_application(session("a"), "ada");
+    *offset.lock().unwrap() = Duration::from_secs(301);
+    assert_eq!(
+        passkeys
+            .new_recovery_codes(session("a"), &verified)
+            .unwrap_err(),
+        PasskeyError::ReauthenticationRequired
+    );
+}
+
+#[test]
+fn operator_recovery_removes_the_old_passkeys_and_codes() {
+    let (passkeys, _, events, _) = recoverable();
+    let mut old = enrolled(&passkeys, "ada");
+    let codes = codes(&passkeys, "ada");
+    let invitation = passkeys.invite_recovery("ada").unwrap();
+    let mut new = device();
+    let (ticket, challenge) = passkeys
+        .start_invited_registration(session("a"), invitation)
+        .unwrap();
+    let response = new.do_registration(origin(), challenge).unwrap();
+    passkeys
+        .finish_registration(session("a"), ticket, &response)
+        .unwrap();
+
+    sign_in(&passkeys, "ada", &mut new).unwrap();
+    assert!(!accepted(&passkeys, "ada", &mut old));
+    assert!(recover(&passkeys, &codes[0]).is_err());
+    assert_eq!(events.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_failing_application_stops_the_recovery() {
+    let (passkeys, _, _, broken) = recoverable();
+    let mut old = enrolled(&passkeys, "ada");
+    let invitation = passkeys.invite_recovery("ada").unwrap();
+    let mut new = device();
+    let (ticket, challenge) = passkeys
+        .start_invited_registration(session("a"), invitation)
+        .unwrap();
+    let response = new.do_registration(origin(), challenge).unwrap();
+    broken.store(true, Ordering::SeqCst);
+    assert_eq!(
+        passkeys
+            .finish_registration(session("a"), ticket, &response)
+            .unwrap_err(),
+        PasskeyError::Unavailable
+    );
+    sign_in(&passkeys, "ada", &mut old).unwrap();
+    assert!(!accepted(&passkeys, "ada", &mut new));
+}
+
+#[test]
+fn recovery_needs_a_handler_and_a_plain_invitation_cannot_recover() {
+    let (passkeys, _) = service();
+    enrolled(&passkeys, "ada");
+    let verified = passkeys.verified_by_application(session("a"), "ada");
+    for error in [
+        passkeys.new_recovery_codes(session("a"), &verified).err(),
+        passkeys.invite_recovery("ada").err(),
+        passkeys.start_code_recovery(session("a"), "ada", "x").err(),
+    ] {
+        assert_eq!(error, Some(PasskeyError::Configuration));
+    }
+    assert_eq!(passkeys.invite("ada").unwrap_err(), PasskeyError::Rejected);
+}
+
+#[test]
+fn a_file_from_the_previous_format_is_upgraded() {
+    let path = file("upgrade");
+    drop(open(&path));
+    // Put the file back to how the previous version left it.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE accounts DROP COLUMN recovered;
+             ALTER TABLE invitations DROP COLUMN recovery;
+             DROP TABLE recovery_codes; DROP TABLE code_failures;
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    let passkeys = open(&path).on_recovery(|_| Ok(()));
+    let mut device = enrolled(&passkeys, "ada");
+    assert!(sign_in(&passkeys, "ada", &mut device).is_ok());
+    passkeys.invite_recovery("ada").unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn sign_up_cannot_claim_a_name_that_still_has_recovery_codes() {
+    let (passkeys, _, _, _) = recoverable();
+    let mut device = enrolled(&passkeys, "ada");
+    codes(&passkeys, "ada");
+    let verified = sign_in(&passkeys, "ada", &mut device).unwrap();
+    let mine = passkeys.passkeys(session("a"), &verified).unwrap();
+    passkeys.remove(session("a"), &verified, &mine[0]).unwrap();
+    assert_eq!(
+        passkeys.start_signup(session("b"), "ada").unwrap_err(),
+        PasskeyError::Rejected
+    );
 }
