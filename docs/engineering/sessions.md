@@ -16,8 +16,9 @@
   state-changing request too.
 
 ## What it does not do yet
-- **Refresh tokens are not connected to the OAuth engine:** no token endpoint
-  issues or accepts them yet. `refresh` returns who and what to issue for.
+- **The refresh tokens of `forma-sessions` are not connected to the OAuth
+  engine**, which keeps its own (below). `refresh` returns who and what to
+  issue for.
 - Not part of a `forma new` application; not verified in a real browser.
 - Local, unencrypted database connections only; no schema migration.
 - One database lock serializes every request, which limits throughput.
@@ -31,5 +32,9 @@ limit per sign-in, an application access check on every refresh, and
 `revoke_refresh` for logout. It is separate from `forma-sessions`: it is held in
 memory, and the application must call `revoke_refresh` itself on logout.
 
-**The HTTP token endpoint does not accept `refresh_token` yet**, and discovery
-does not advertise it.
+Over HTTP, `wire::requests::parse_token_request` accepts the refresh form
+(`grant_type`, `client_id`, `refresh_token`; no scope change), discovery lists
+the grant only when a client may use `offline_access`, and the token response
+carries the new token. The local preview host handles the form, but a
+`forma new` application does not turn refresh on, and it cannot yet be combined
+with claim enrichment.

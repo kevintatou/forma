@@ -5,7 +5,7 @@ use forma_authkestra::{
     AuthkestraEngine,
     wire::{
         jwks_document,
-        requests::{AuthorizationQuery, parse_token_form},
+        requests::{AuthorizationQuery, TokenForm, parse_token_form, parse_token_request},
         token_document,
     },
 };
@@ -237,4 +237,21 @@ async fn wire_round_trip_preserves_state_nonce_and_real_grant() {
         engine.exchange(exchange).await.err(),
         Some(EngineError::InvalidGrant)
     );
+}
+
+#[test]
+fn the_refresh_form_takes_exactly_its_three_fields() {
+    let good = "grant_type=refresh_token&client_id=local-demo&refresh_token=abc";
+    assert!(matches!(
+        parse_token_request(good.as_bytes()),
+        Ok(TokenForm::Refresh { .. })
+    ));
+    for bad in [
+        format!("{good}&scope=openid"),
+        format!("{good}&refresh_token=def"),
+        good.replace("grant_type=refresh_token", "grant_type=authorization_code"),
+        good.replace("&refresh_token=abc", ""),
+    ] {
+        assert!(parse_token_request(bad.as_bytes()).is_err(), "{bad}");
+    }
 }

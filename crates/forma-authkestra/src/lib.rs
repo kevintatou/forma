@@ -18,8 +18,8 @@ use authkestra_op::{
     store::{CompositeOpStore, PreSignHook},
 };
 use forma::{
-    AuthorizationCode, AuthorizationRequest, BearerTokenMetadata, Capability, CodeExchange,
-    EngineError, IssuedTokens, LocalClient, LocalScope, OidcMetadata, ProtocolEngine,
+    AuthorizationCode, AuthorizationRequest, BearerTokenMetadata, Capability, ClientId,
+    CodeExchange, EngineError, IssuedTokens, LocalClient, LocalScope, OidcMetadata, ProtocolEngine,
     Rs256PublicKey, SyntheticGrantEnrichment,
 };
 use std::{collections::HashMap, num::NonZeroU64, time::Duration};
@@ -347,13 +347,27 @@ impl AuthkestraEngine {
 
 impl ProtocolEngine for AuthkestraEngine {
     fn capabilities(&self) -> &[Capability] {
-        &[
+        const ALL: &[Capability] = &[
             Capability::AuthorizationCode,
             Capability::PkceS256,
             Capability::IdToken,
             Capability::OidcProfile,
             Capability::OidcMetadata,
-        ]
+            Capability::RefreshToken,
+        ];
+        // Only an engine built with refresh claims it.
+        match self.refresh {
+            Some(_) => ALL,
+            None => &ALL[..ALL.len() - 1],
+        }
+    }
+
+    async fn refresh(
+        &self,
+        client: &ClientId,
+        refresh_token: &str,
+    ) -> Result<IssuedTokens, EngineError> {
+        AuthkestraEngine::refresh(self, client.as_str(), refresh_token).await
     }
 
     fn oidc_metadata(&self) -> Result<OidcMetadata, EngineError> {
@@ -516,7 +530,7 @@ mod expiry_tests {
 #[cfg(test)]
 mod refresh_tests {
     use super::*;
-    use forma::{ClientId, PkceChallenge, PkceVerifier, SyntheticIdentity};
+    use forma::{PkceChallenge, PkceVerifier, SyntheticIdentity};
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},

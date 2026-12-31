@@ -15,6 +15,10 @@ pub fn discovery_document(metadata: &OidcMetadata) -> Value {
         .iter()
         .map(|scope| scope.as_str())
         .collect();
+    let mut grants = vec!["authorization_code"];
+    if scopes.contains(&"offline_access") {
+        grants.push("refresh_token");
+    }
     json!({
         "issuer": metadata.issuer,
         "authorization_endpoint": metadata.authorization_endpoint,
@@ -23,7 +27,7 @@ pub fn discovery_document(metadata: &OidcMetadata) -> Value {
         "scopes_supported": scopes,
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
-        "grant_types_supported": ["authorization_code"],
+        "grant_types_supported": grants,
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["RS256"],
         "token_endpoint_auth_methods_supported": ["none"],
@@ -65,6 +69,9 @@ pub fn token_document(tokens: &IssuedTokens) -> Result<Value, EngineError> {
     });
     if let Some(id_token) = tokens.id_token() {
         document["id_token"] = json!(id_token);
+    }
+    if let Some(refresh_token) = tokens.refresh_token() {
+        document["refresh_token"] = json!(refresh_token);
     }
     Ok(document)
 }

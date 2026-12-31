@@ -16,7 +16,7 @@ use forma_authkestra::{
     AuthkestraEngine,
     wire::{
         discovery_document, jwks_document,
-        requests::{AuthorizationQuery, parse_token_form},
+        requests::{AuthorizationQuery, TokenForm, parse_token_request},
         token_document,
     },
 };
@@ -353,7 +353,7 @@ async fn token<A: SyntheticAuthentication>(
     {
         return token_response(Err(EngineError::InvalidRequest));
     }
-    let req = match parse_token_form(&body) {
+    let req = match parse_token_request(&body) {
         Ok(req) => req,
         Err(error) => return token_response(Err(error)),
     };
@@ -364,14 +364,20 @@ async fn token<A: SyntheticAuthentication>(
         ..
     } = &mut *host;
     let operation = trace.as_ref().map_or(0, PreviewTrace::operation);
-    let key = if operation != 0 {
-        fingerprint(req.code().expose())
-    } else {
-        None
+    let key = match &req {
+        TokenForm::Code(exchange) if operation != 0 => fingerprint(exchange.code().expose()),
+        _ => None,
     };
     let result = observe(trace.clone(), operation, async {
         let started = Instant::now();
-        let result = match engine.exchange(req).await {
+        let issued = match req {
+            TokenForm::Code(exchange) => engine.exchange(exchange).await,
+            TokenForm::Refresh {
+                client,
+                refresh_token,
+            } => engine.refresh(&client, &refresh_token).await,
+        };
+        let result = match issued {
             Ok(tokens) => token_document(&tokens),
             Err(error) => Err(error),
         };
@@ -451,7 +457,7 @@ pub(crate) async fn router_with_trace<
     host_router(app, issuer, engine, resumable, trace)
 }
 
-fn host_router<A: SyntheticAuthentication + 'static>(
+pub(crate) fn host_router<A: SyntheticAuthentication + 'static>(
     app: LocalApplication<A>,
     issuer: &str,
     engine: LocalEngine,
