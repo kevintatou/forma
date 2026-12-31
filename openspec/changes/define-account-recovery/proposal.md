@@ -1,6 +1,6 @@
 # Account recovery and linking
 
-**Status: draft, awaiting owner approval. Not implemented.**
+**Status: approved by the owner on 2026-12-31, with no waiting period. Not implemented.**
 
 ## Why
 Someone who loses their only passkey is locked out today, and a careless way

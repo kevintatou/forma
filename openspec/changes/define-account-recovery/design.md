@@ -4,7 +4,7 @@
 Passkeys and 24-hour invitations exist in `forma-passkeys`; workshop 14 covers
 them. This draft covers what happens when a passkey is lost.
 
-## Proposed decisions
+## Decisions
 1. Three ways back, strongest first: another passkey, a recovery code, an
    operator-issued invitation after the application has verified the person.
 2. Ten recovery codes, each usable once, shown once, stored hashed. A code only
@@ -18,9 +18,7 @@ them. This draft covers what happens when a passkey is lost.
 7. Identities are linked only from a freshly verified session, never because
    names or email addresses match.
 
-## Open questions for the owner
-- Waiting period (for example 24 hours) before a recovered account works?
-  Safer against theft, worse for a locked-out person. Proposed: not in beta.
+The owner chose no waiting period for beta: a locked-out person is not made to wait.
 
 ## Not covered
 How an application verifies a person. BankID could serve once built.

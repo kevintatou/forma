@@ -1,6 +1,6 @@
 # Capability map
 
-Workshop tracker: 16 of 32 approved. Approval is not implementation or verification.
+Workshop tracker: 17 of 32 approved. Approval is not implementation or verification.
 
 ## Foundations
 
@@ -25,7 +25,7 @@ Workshop tracker: 16 of 32 approved. Approval is not implementation or verificat
 13. Sessions & logout — Approved (specification only)
 14. Credentials & MFA — Approved (specification only)
 15. Consent & privacy — Pending workshop
-16. Account recovery & linking — Pending workshop
+16. Account recovery & linking — Approved (specification only)
 
 ## Developer experience
 
@@ -58,7 +58,7 @@ Updated with every design or implementation change. Gates are defined in issue #
 
 | Gate | Workshops | Design | Built |
 |---|---|---|---|
-| B1 Sign-in and accounts | 10, 12, 14, 16 | 10 and 14 approved; 12 and 16 not started | Mock e-ID; passkey rules saved in SQLite, used in a local demo |
+| B1 Sign-in and accounts | 10, 12, 14, 16 | 10, 14 and 16 approved; 12 not started | Mock e-ID; passkey rules saved in SQLite, used in a local demo |
 | B2 Saved sign-ins | 06 | Approved | SQLite and local Postgres merged. Synthetic journeys only |
 | B3 Sessions and tokens | 07, 13, 24 | 07 and 13 approved; 24 not started | Code flow; server-side sessions and logout in a local demo. Refresh tokens issued and rotated by the engine, not yet over HTTP |
 | B4 Storage and keys | 25, 29, 31 | 25 approved; 29 and 31 not started | Not started |
