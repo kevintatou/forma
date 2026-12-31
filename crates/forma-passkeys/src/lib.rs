@@ -2,7 +2,9 @@
 //! cryptography here; this crate adds the account rules:
 //!
 //! - A passkey is added only for an account verified in the last five minutes,
-//!   or with a single-use invitation.
+//!   for a new account, or through recovery.
+//! - Recovery is a saved single-use code or an invitation the application
+//!   issues after verifying the person. It needs [`Passkeys::on_recovery`].
 //! - A passkey belongs to exactly one account.
 //! - Challenges are single use, expire, and are tied to the browser session
 //!   that started them.
@@ -13,7 +15,10 @@
 //! a sign-in for a named account reveals whether that
 //! account has a passkey: rate limit the endpoint that calls it.
 
+mod recovery;
 mod store;
+
+pub use recovery::{NotHandled, RecoveryCodes, RecoveryEvent, RecoveryMethod, RecoveryStage};
 
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
@@ -120,6 +125,8 @@ pub struct Verification {
     account: String,
     session: Session,
     at: Instant,
+    /// To end this proof if the account is recovered afterwards.
+    wall: SystemTime,
     /// The passkey used, so that removing it also ends this proof.
     credential: Option<Vec<u8>>,
 }
@@ -148,8 +155,7 @@ redacted!(Session, Ticket, Invitation, Verification, PasskeyRef);
 enum Ceremony {
     Register {
         account: String,
-        /// A sign-up: only valid while the account has no passkey.
-        signup: bool,
+        purpose: Purpose,
         /// The account's removal count when this started.
         epoch: i64,
         state: Box<PasskeyRegistration>,
@@ -158,6 +164,15 @@ enum Ceremony {
         account: String,
         state: Box<PasskeyAuthentication>,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// Add one to an account the caller has verified.
+    Add,
+    /// Only valid while the account has no passkey.
+    First,
+    Recover(RecoveryMethod),
 }
 
 struct Pending {
@@ -179,6 +194,7 @@ pub struct Passkeys {
     clock: Clock,
     /// For invitations, which outlive the process.
     wall: Arc<dyn Fn() -> SystemTime + Send + Sync>,
+    handler: Option<recovery::Handler>,
 }
 
 impl Passkeys {
@@ -242,6 +258,7 @@ impl Passkeys {
             }),
             clock: Arc::new(clock),
             wall: Arc::new(wall),
+            handler: None,
         })
     }
 
@@ -260,21 +277,36 @@ impl Passkeys {
             account: account.into(),
             session,
             at: (self.clock)(),
+            wall: (self.wall)(),
             credential: None,
         }
     }
 
-    /// Create an invitation for an account that cannot verify itself yet. It
-    /// works once, for 24 hours, and replaces any earlier one for the account.
+    /// Create an invitation for the first passkey of an account. It works
+    /// once, for 24 hours, and replaces any earlier one for the account.
+    /// Refused if the account has a passkey: use [`Passkeys::invite_recovery`].
     /// Anyone holding it can add a passkey, so the application decides who may
     /// call this and must first be sure whom it is sending it to.
     pub fn invite(&self, account: &str) -> Result<Invitation, PasskeyError> {
-        let secret = random()?;
         let (mut state, _) = self.lock()?;
+        if !store::passkeys(&state.db, account)?.is_empty() {
+            return Err(PasskeyError::Rejected);
+        }
+        self.create_invitation(&mut state, account, false)
+    }
+
+    fn create_invitation(
+        &self,
+        state: &mut State,
+        account: &str,
+        recovery: bool,
+    ) -> Result<Invitation, PasskeyError> {
+        let secret = random()?;
         store::invite(
             &mut state.db,
             account,
             &digest(&secret),
+            recovery,
             (self.wall)(),
             INVITATION_TTL,
         )?;
@@ -292,6 +324,7 @@ impl Passkeys {
             None => false,
         };
         if removed
+            || store::recovered_since(&state.db, &verification.account, verification.wall)?
             || verification.session != session
             || now.saturating_duration_since(verification.at) >= RECENT
         {
@@ -308,7 +341,13 @@ impl Passkeys {
     ) -> Result<(Ticket, CreationChallengeResponse), PasskeyError> {
         let (mut state, now) = self.lock()?;
         Self::check_recent(&state, now, session, verification)?;
-        self.begin_registration(&mut state, now, session, &verification.account, false)
+        self.begin_registration(
+            &mut state,
+            now,
+            session,
+            &verification.account,
+            Purpose::Add,
+        )
     }
 
     /// Start the first passkey of a new account, for open sign-up. Refused if
@@ -321,10 +360,12 @@ impl Passkeys {
         account: &str,
     ) -> Result<(Ticket, CreationChallengeResponse), PasskeyError> {
         let (mut state, now) = self.lock()?;
-        if !store::passkeys(&state.db, account)?.is_empty() {
+        // Recovery codes also mean the name is someone's.
+        if !store::passkeys(&state.db, account)?.is_empty() || store::has_codes(&state.db, account)?
+        {
             return Err(PasskeyError::Rejected);
         }
-        self.begin_registration(&mut state, now, session, account, true)
+        self.begin_registration(&mut state, now, session, account, Purpose::First)
     }
 
     /// Start adding a passkey with an invitation. The invitation is used up
@@ -334,11 +375,25 @@ impl Passkeys {
         session: Session,
         invitation: Invitation,
     ) -> Result<(Ticket, CreationChallengeResponse), PasskeyError> {
+        let (account, recovery) = {
+            let (mut state, _) = self.lock()?;
+            // Checked first, so that a busy moment does not use up the invitation.
+            make_room(&mut state, session, false)?;
+            let secret = digest(&invitation.0);
+            // A recovery without a handler must not use the invitation up.
+            if self.handler.is_none() && store::is_recovery(&state.db, &secret)? {
+                return Err(PasskeyError::Configuration);
+            }
+            store::redeem(&mut state.db, &secret, (self.wall)())?
+        };
+        let purpose = if recovery {
+            self.report(&account, RecoveryMethod::Operator, RecoveryStage::Started)?;
+            Purpose::Recover(RecoveryMethod::Operator)
+        } else {
+            Purpose::First
+        };
         let (mut state, now) = self.lock()?;
-        // Checked first, so that a busy moment does not use up the invitation.
-        make_room(&mut state, session, false)?;
-        let account = store::redeem(&mut state.db, &digest(&invitation.0), (self.wall)())?;
-        self.begin_registration(&mut state, now, session, &account, false)
+        self.begin_registration(&mut state, now, session, &account, purpose)
     }
 
     fn begin_registration(
@@ -347,7 +402,7 @@ impl Passkeys {
         now: Instant,
         session: Session,
         account: &str,
-        signup: bool,
+        purpose: Purpose,
     ) -> Result<(Ticket, CreationChallengeResponse), PasskeyError> {
         let mut bytes = [0; 16];
         bytes.copy_from_slice(&random()?[..16]);
@@ -366,7 +421,7 @@ impl Passkeys {
                 expires: now + CEREMONY_TTL,
                 ceremony: Ceremony::Register {
                     account: account.into(),
-                    signup,
+                    purpose,
                     epoch,
                     state: Box::new(registration),
                 },
@@ -381,13 +436,16 @@ impl Passkeys {
         ticket: Ticket,
         response: &RegisterPublicKeyCredential,
     ) -> Result<(), PasskeyError> {
-        let (mut state, _) = self.lock()?;
+        let ceremony = {
+            let (mut state, _) = self.lock()?;
+            take(&mut state, session, ticket)?
+        };
         let Ceremony::Register {
             account,
-            signup,
+            purpose,
             epoch,
             state: registration,
-        } = take(&mut state, session, ticket)?
+        } = ceremony
         else {
             return Err(PasskeyError::Rejected);
         };
@@ -395,7 +453,20 @@ impl Passkeys {
             .webauthn
             .finish_passkey_registration(response, &registration)
             .map_err(rejected)?;
-        store::add(&mut state.db, &account, epoch, signup, &passkey)
+        // Called without the lock, and before saving: if the application cannot
+        // end its sessions, the account is not recovered.
+        if let Purpose::Recover(method) = purpose {
+            self.report(&account, method, RecoveryStage::Completing)?;
+        }
+        let (mut state, _) = self.lock()?;
+        store::add(
+            &mut state.db,
+            &account,
+            epoch,
+            purpose,
+            &passkey,
+            (self.wall)(),
+        )
     }
 
     pub fn start_sign_in(
@@ -433,6 +504,7 @@ impl Passkeys {
         response: &PublicKeyCredential,
     ) -> Result<Verification, PasskeyError> {
         let (mut state, now) = self.lock()?;
+        let wall = (self.wall)();
         let Ceremony::SignIn {
             account: name,
             state: authentication,
@@ -449,6 +521,7 @@ impl Passkeys {
             account: name,
             session,
             at: now,
+            wall,
             credential: Some(result.cred_id().to_vec()),
         })
     }

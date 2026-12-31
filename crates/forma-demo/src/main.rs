@@ -2,9 +2,9 @@
 //!
 //! Needs Postgres on this machine: set `FORMA_POSTGRES_URL`.
 
-use forma_passkeys::{Passkeys, Session, Ticket};
+use forma_passkeys::{NotHandled, Passkeys, RecoveryStage, Session, Ticket};
 use forma_sessions::{Lifetimes, SessionSecret, Sessions};
-use std::{collections::HashMap, io::Read};
+use std::{collections::HashMap, io::Read, sync::Arc};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const ADDRESS: &str = "127.0.0.1:3000";
@@ -14,14 +14,22 @@ const CHALLENGE_COOKIE: &str = "forma_demo_challenge";
 const MAX_BODY: u64 = 64 * 1024;
 const SCRIPT: &str = include_str!("page.js");
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    SignUp,
+    LogIn,
+    Recover,
+}
+
 struct Waiting {
+    step: Step,
     name: String,
     ticket: Ticket,
 }
 
 struct App {
     passkeys: Passkeys,
-    sessions: Sessions,
+    sessions: Arc<Sessions>,
     waiting: HashMap<String, Waiting>,
 }
 
@@ -85,7 +93,10 @@ fn page(app: &App, secret: Option<&SessionSecret>) -> Reply {
         None => "<p><input id=\"name\" placeholder=\"your name\" autocomplete=\"username\"></p>\
              <button id=\"signup\">Sign up with a passkey</button> \
              <button id=\"login\">Log in</button>\
+             <p>Lost your passkey? <input id=\"code\" placeholder=\"recovery code\" autocomplete=\"off\"> \
+             <button id=\"recover\">Add a new passkey</button></p>\
              <p id=\"message\" role=\"status\"></p>\
+             <pre id=\"codes\"></pre>\
              <script src=\"/page.js\"></script>"
             .to_owned(),
     };
@@ -101,9 +112,10 @@ fn page(app: &App, secret: Option<&SessionSecret>) -> Reply {
 
 /// The first half of a passkey exchange: issue a challenge for a new browser
 /// session and remember who it was for.
-fn start(app: &mut App, body: &str, signup: bool) -> Reply {
-    let name = serde_json::from_str::<serde_json::Value>(body)
-        .ok()
+fn start(app: &mut App, body: &str, step: Step) -> Reply {
+    let request = serde_json::from_str::<serde_json::Value>(body).ok();
+    let name = request
+        .as_ref()
         .and_then(|v| v["name"].as_str().map(str::to_owned))
         .filter(|name| valid_name(name));
     let Some(name) = name else {
@@ -115,27 +127,38 @@ fn start(app: &mut App, body: &str, signup: bool) -> Reply {
     }
     let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let session = Session::new(id.as_bytes());
-    let started = if signup {
-        app.passkeys
+    let started = match step {
+        Step::SignUp => app
+            .passkeys
             .start_signup(session, &name)
-            .map(|(ticket, c)| (ticket, serde_json::to_string(&c)))
-    } else {
-        app.passkeys
+            .map(|(ticket, c)| (ticket, serde_json::to_string(&c))),
+        Step::LogIn => app
+            .passkeys
             .start_sign_in(session, &name)
-            .map(|(ticket, c)| (ticket, serde_json::to_string(&c)))
+            .map(|(ticket, c)| (ticket, serde_json::to_string(&c))),
+        Step::Recover => {
+            let code = request
+                .as_ref()
+                .and_then(|v| v["code"].as_str())
+                .unwrap_or_default();
+            app.passkeys
+                .start_code_recovery(session, &name, code)
+                .map(|(ticket, c)| (ticket, serde_json::to_string(&c)))
+        }
     };
     let Ok((ticket, Ok(challenge))) = started else {
-        return Reply::refused(if signup {
-            "That name is taken."
-        } else {
-            "Could not log in."
+        return Reply::refused(match step {
+            Step::SignUp => "That name is taken.",
+            Step::LogIn => "Could not log in.",
+            Step::Recover => "That code was not accepted.",
         });
     };
     // Abandoned exchanges are dropped together; their challenges expire anyway.
     if app.waiting.len() >= 1000 {
         app.waiting.clear();
     }
-    app.waiting.insert(id.clone(), Waiting { name, ticket });
+    app.waiting
+        .insert(id.clone(), Waiting { step, name, ticket });
     let mut reply = Reply::json(challenge);
     reply.cookies.push(format!(
         "{CHALLENGE_COOKIE}={id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=300"
@@ -143,40 +166,57 @@ fn start(app: &mut App, body: &str, signup: bool) -> Reply {
     reply
 }
 
-/// The second half: verify the browser's answer and sign in.
+/// The second half: verify the browser's answer. Signing up and logging in
+/// start a session; recovering only adds a passkey.
 fn finish(
     app: &mut App,
     body: &str,
     challenge: Option<String>,
     previous: Option<&SessionSecret>,
-    signup: bool,
+    step: Step,
 ) -> Reply {
     let failed = || Reply::refused("That passkey was not accepted.");
     let Some((id, waiting)) = challenge.and_then(|id| Some((id.clone(), app.waiting.remove(&id)?)))
     else {
         return failed();
     };
+    if waiting.step != step {
+        return failed();
+    }
     let session = Session::new(id.as_bytes());
-    let accepted = if signup {
+    let accepted = if step == Step::LogIn {
         serde_json::from_str(body).is_ok_and(|response| {
             app.passkeys
-                .finish_registration(session, waiting.ticket, &response)
+                .finish_sign_in(session, waiting.ticket, &response)
                 .is_ok()
         })
     } else {
         serde_json::from_str(body).is_ok_and(|response| {
             app.passkeys
-                .finish_sign_in(session, waiting.ticket, &response)
+                .finish_registration(session, waiting.ticket, &response)
                 .is_ok()
         })
     };
     if !accepted {
         return failed();
     }
+    if step == Step::Recover {
+        return Reply::json("{}".into());
+    }
+    // Sign-up has just verified this person, so codes can be made now.
+    let codes = if step == Step::SignUp {
+        let verified = app.passkeys.verified_by_application(session, &waiting.name);
+        app.passkeys
+            .new_recovery_codes(session, &verified)
+            .map(|codes| codes.codes().to_vec())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let Ok(secret) = app.sessions.create(&waiting.name, previous) else {
         return Reply::refused("Unavailable.");
     };
-    let mut reply = Reply::json("{}".into());
+    let mut reply = Reply::json(serde_json::json!({ "codes": codes }).to_string());
     reply.cookies.push(secret.cookie());
     reply
 }
@@ -207,10 +247,12 @@ fn handle(app: &mut App, request: &mut Request) -> Reply {
     }
     let challenge = cookie(&cookies, CHALLENGE_COOKIE);
     match path.as_str() {
-        "/signup/start" => start(app, &body, true),
-        "/login/start" => start(app, &body, false),
-        "/signup/finish" => finish(app, &body, challenge, secret.as_ref(), true),
-        "/login/finish" => finish(app, &body, challenge, secret.as_ref(), false),
+        "/signup/start" => start(app, &body, Step::SignUp),
+        "/login/start" => start(app, &body, Step::LogIn),
+        "/recover/start" => start(app, &body, Step::Recover),
+        "/signup/finish" => finish(app, &body, challenge, secret.as_ref(), Step::SignUp),
+        "/login/finish" => finish(app, &body, challenge, secret.as_ref(), Step::LogIn),
+        "/recover/finish" => finish(app, &body, challenge, secret.as_ref(), Step::Recover),
         "/logout" => {
             let csrf = body.strip_prefix("csrf=").unwrap_or_default();
             let done = secret.is_some_and(|s| app.sessions.logout(&s, csrf).is_ok());
@@ -252,9 +294,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database = std::env::var("FORMA_POSTGRES_URL")
         .map_err(|_| "set FORMA_POSTGRES_URL to a Postgres on this machine")?;
     let file = std::env::var("FORMA_PASSKEY_FILE").unwrap_or_else(|_| "forma-demo.db".into());
+    let sessions = Arc::new(Sessions::open(&database, Lifetimes::default())?);
+    let ended = sessions.clone();
+    // What an application owes on recovery: end logins and tell the owner.
+    let passkeys = Passkeys::persistent("localhost", ORIGIN, file)?.on_recovery(move |event| {
+        if event.stage == RecoveryStage::Completing {
+            ended.revoke_all(event.account).map_err(|_| NotHandled)?;
+        }
+        println!(
+            "Notify {}: recovery {:?} {:?}",
+            event.account, event.method, event.stage
+        );
+        Ok(())
+    });
     let mut app = App {
-        passkeys: Passkeys::persistent("localhost", ORIGIN, file)?,
-        sessions: Sessions::open(&database, Lifetimes::default())?,
+        passkeys,
+        sessions,
         waiting: HashMap::new(),
     };
     let server = Server::http(ADDRESS).map_err(|_| "port 3000 is in use")?;
