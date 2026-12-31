@@ -27,6 +27,8 @@ use tokio::sync::Mutex;
 use url::{Host, Url};
 
 mod enrichment;
+mod refresh;
+pub use refresh::AccessCheck;
 pub mod wire;
 
 /// Registrations live as long as the process; the engine's store needs a TTL.
@@ -68,6 +70,7 @@ fn local_scope(value: &str) -> Result<LocalScope, EngineError> {
     match value {
         "openid" => Ok(LocalScope::OpenId),
         "profile" => Ok(LocalScope::Profile),
+        "offline_access" => Ok(LocalScope::OfflineAccess),
         _ => Err(EngineError::Failed),
     }
 }
@@ -79,6 +82,8 @@ pub struct AuthkestraEngine {
     store: Mutex<Box<dyn OpStore>>,
     tokens: TokenManager,
     enrichment_required: bool,
+    /// Present only when refresh tokens were turned on.
+    refresh: Option<refresh::Families>,
 }
 
 impl AuthkestraEngine {
@@ -100,7 +105,86 @@ impl AuthkestraEngine {
             .iter()
             .map(|&(id, redirect)| (id, redirect, DEFAULT_SCOPES))
             .collect();
-        Self::new_inner(issuer, private_key_pem, &clients, None).await
+        Self::new_inner(issuer, private_key_pem, &clients, None, None).await
+    }
+
+    /// Like [`Self::new`], and clients may ask for `offline_access`. Refresh
+    /// tokens work once, a reused one ends its family, a family lasts 12 hours
+    /// and `still_allowed` is asked about the subject on every refresh. It is
+    /// called while the engine is busy, so keep it quick. In memory: a restart
+    /// ends every family.
+    pub async fn new_with_refresh(
+        issuer: &str,
+        private_key_pem: &[u8],
+        clients: &[(&str, &str)],
+        still_allowed: AccessCheck,
+    ) -> Result<Self, EngineError> {
+        const SCOPES: &[LocalScope] = &[
+            LocalScope::OpenId,
+            LocalScope::Profile,
+            LocalScope::OfflineAccess,
+        ];
+        let clients: Vec<_> = clients
+            .iter()
+            .map(|&(id, redirect)| (id, redirect, SCOPES))
+            .collect();
+        let families = refresh::Families::new(still_allowed);
+        Self::new_inner(issuer, private_key_pem, &clients, None, Some(families)).await
+    }
+
+    /// End every refresh token family of a subject, on logout or revocation.
+    pub fn revoke_refresh(&self, subject: &str) {
+        if let Some(families) = &self.refresh {
+            families.revoke_subject(subject);
+        }
+    }
+
+    /// The `refresh_token` grant. Every rejection is the same invalid grant.
+    pub async fn refresh(
+        &self,
+        client: &str,
+        refresh_token: &str,
+    ) -> Result<IssuedTokens, EngineError> {
+        if self.refresh.is_none() {
+            return Err(EngineError::InvalidGrant);
+        }
+        let mut native = TokenRequest::new("refresh_token".into());
+        native.client_id = Some(client.into());
+        native.refresh_token = Some(refresh_token.into());
+        self.token(native).await
+    }
+
+    async fn token(&self, request: TokenRequest) -> Result<IssuedTokens, EngineError> {
+        let mut store = self.store.lock().await;
+        if let Some(families) = &self.refresh {
+            families.begin_request();
+        }
+        // Every token-endpoint rejection is a grant failure; do not say which.
+        let response = handle_token(request, None, &self.config, store.as_mut(), &self.tokens)
+            .await
+            .map_err(|_| EngineError::InvalidGrant)?;
+        // Do not silently downgrade an unexpected response to a bearer token.
+        if response.token_type != "Bearer"
+            || (response.refresh_token.is_some() && self.refresh.is_none())
+            || response.issued_token_type.is_some()
+        {
+            return Err(EngineError::Failed);
+        }
+        let expires_in = NonZeroU64::new(response.expires_in).ok_or(EngineError::Failed)?;
+        let granted_scopes = response
+            .scope
+            .as_deref()
+            .ok_or(EngineError::Failed)?
+            .split_ascii_whitespace()
+            .map(local_scope)
+            .collect::<Result<Vec<_>, _>>()?;
+        let metadata = BearerTokenMetadata::new(expires_in, granted_scopes)?;
+        let tokens = IssuedTokens::new(response.access_token, response.id_token)
+            .with_bearer_metadata(metadata);
+        Ok(match response.refresh_token {
+            Some(refresh) => tokens.with_refresh_token(refresh),
+            None => tokens,
+        })
     }
 
     /// Preview-only OIDC engine for one explicitly registered synthetic client,
@@ -136,7 +220,7 @@ impl AuthkestraEngine {
             client.scopes(),
         )];
         let hook = enrichment::grant_hook(client.clone(), provider, observer);
-        Self::new_inner(issuer, private_key_pem, &clients, Some(hook)).await
+        Self::new_inner(issuer, private_key_pem, &clients, Some(hook), None).await
     }
 
     async fn new_inner(
@@ -144,6 +228,7 @@ impl AuthkestraEngine {
         private_key_pem: &[u8],
         clients: &[(&str, &str, &[LocalScope])],
         hook: Option<PreSignHook>,
+        refresh: Option<refresh::Families>,
     ) -> Result<Self, EngineError> {
         if !is_local_issuer(issuer)
             || clients.is_empty()
@@ -165,7 +250,11 @@ impl AuthkestraEngine {
                 client_id: (*id).into(),
                 client_secret_hash: None,
                 redirect_uris: vec![(*redirect).into()],
-                grant_types: vec![GrantType::AuthorizationCode],
+                grant_types: if refresh.is_some() {
+                    vec![GrantType::AuthorizationCode, GrantType::RefreshToken]
+                } else {
+                    vec![GrantType::AuthorizationCode]
+                },
                 scopes: scopes.iter().map(|scope| scope.as_str().into()).collect(),
                 require_pkce: true,
                 allowed_audiences: vec![],
@@ -180,18 +269,24 @@ impl AuthkestraEngine {
         let mut store = CompositeOpStore::new(
             registrations,
             MemoryStore::<authkestra_op::code::AuthorizationCode>::new(),
-            MemoryStore::<authkestra_op::refresh::RefreshToken>::new(),
+            refresh
+                .clone()
+                .unwrap_or_else(|| refresh::Families::new(std::sync::Arc::new(|_| false))),
             MemoryStore::<authkestra_op::device::DeviceCodeSession>::new(),
         );
         let enrichment_required = hook.is_some();
         if let Some(hook) = hook {
             store = store.with_pre_sign_hook(hook);
         }
-        let scopes_supported = [LocalScope::OpenId, LocalScope::Profile]
-            .into_iter()
-            .filter(|scope| clients.iter().any(|(_, _, scopes)| scopes.contains(scope)))
-            .map(|scope| scope.as_str().into())
-            .collect();
+        let scopes_supported = [
+            LocalScope::OpenId,
+            LocalScope::Profile,
+            LocalScope::OfflineAccess,
+        ]
+        .into_iter()
+        .filter(|scope| clients.iter().any(|(_, _, scopes)| scopes.contains(scope)))
+        .map(|scope| scope.as_str().into())
+        .collect();
         let config = OpConfig {
             issuer: issuer.into(),
             scopes_supported,
@@ -215,6 +310,7 @@ impl AuthkestraEngine {
             store: Mutex::new(Box::new(store)),
             tokens,
             enrichment_required,
+            refresh,
         })
     }
 
@@ -299,6 +395,11 @@ impl ProtocolEngine for AuthkestraEngine {
         } else {
             "profile"
         };
+        let scope = if request.wants_offline_access() {
+            format!("{scope} offline_access")
+        } else {
+            scope.to_owned()
+        };
         let mut fields = serde_json::json!({
             "client_id": request.client().as_str(),
             "redirect_uri": request.redirect(),
@@ -341,29 +442,7 @@ impl ProtocolEngine for AuthkestraEngine {
         native.client_id = Some(exchange.client().as_str().into());
         native.redirect_uri = Some(exchange.redirect().into());
         native.code_verifier = Some(exchange.verifier().expose().into());
-        let mut store = self.store.lock().await;
-        // Every token-endpoint rejection is a grant failure; do not say which.
-        let response = handle_token(native, None, &self.config, store.as_mut(), &self.tokens)
-            .await
-            .map_err(|_| EngineError::InvalidGrant)?;
-        // Do not silently downgrade an unexpected response to a bearer token.
-        if response.token_type != "Bearer"
-            || response.refresh_token.is_some()
-            || response.issued_token_type.is_some()
-        {
-            return Err(EngineError::Failed);
-        }
-        let expires_in = NonZeroU64::new(response.expires_in).ok_or(EngineError::Failed)?;
-        let granted_scopes = response
-            .scope
-            .as_deref()
-            .ok_or(EngineError::Failed)?
-            .split_ascii_whitespace()
-            .map(local_scope)
-            .collect::<Result<Vec<_>, _>>()?;
-        let metadata = BearerTokenMetadata::new(expires_in, granted_scopes)?;
-        Ok(IssuedTokens::new(response.access_token, response.id_token)
-            .with_bearer_metadata(metadata))
+        self.token(native).await
     }
 }
 
@@ -431,5 +510,115 @@ mod expiry_tests {
             ))
             .await;
         assert_eq!(result.err(), Some(EngineError::InvalidGrant));
+    }
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+    use forma::{ClientId, PkceChallenge, PkceVerifier, SyntheticIdentity};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    const ISSUER: &str = "http://127.0.0.1:8081";
+    const REDIRECT: &str = "http://127.0.0.1:8080/callback";
+    const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+    async fn engine() -> (AuthkestraEngine, Arc<AtomicBool>) {
+        let key = std::process::Command::new("openssl")
+            .args(["genpkey", "-algorithm", "RSA", "-pkeyopt"])
+            .arg("rsa_keygen_bits:2048")
+            .output()
+            .unwrap();
+        assert!(key.status.success());
+        let allowed = Arc::new(AtomicBool::new(true));
+        let check = allowed.clone();
+        let engine = AuthkestraEngine::new_with_refresh(
+            ISSUER,
+            &key.stdout,
+            &[("web", REDIRECT), ("other", REDIRECT)],
+            Arc::new(move |_| check.load(Ordering::SeqCst)),
+        )
+        .await
+        .unwrap();
+        (engine, allowed)
+    }
+
+    async fn sign_in(engine: &AuthkestraEngine, subject: &str) -> String {
+        let client = ClientId::new("web").unwrap();
+        let code = engine
+            .authorize(
+                AuthorizationRequest::new(
+                    client.clone(),
+                    REDIRECT,
+                    SyntheticIdentity::new(subject).unwrap(),
+                    PkceChallenge::s256(CHALLENGE).unwrap(),
+                )
+                .with_profile_scope()
+                .with_offline_access(),
+            )
+            .await
+            .unwrap();
+        let exchange =
+            CodeExchange::new(client, REDIRECT, code, PkceVerifier::new(VERIFIER).unwrap());
+        let tokens = engine.exchange(exchange).await.unwrap();
+        tokens.refresh_token().unwrap().to_owned()
+    }
+
+    async fn next(engine: &AuthkestraEngine, token: &str) -> Option<String> {
+        let tokens = engine.refresh("web", token).await.ok()?;
+        tokens.refresh_token().map(str::to_owned)
+    }
+
+    #[tokio::test]
+    async fn rotation_works_and_reuse_ends_only_that_family() {
+        let (engine, _) = engine().await;
+        let first = sign_in(&engine, "ada").await;
+        let elsewhere = sign_in(&engine, "ada").await;
+        let second = next(&engine, &first).await.unwrap();
+        let third = next(&engine, &second).await.unwrap();
+        assert!(next(&engine, &first).await.is_none());
+        assert!(next(&engine, &third).await.is_none());
+        assert!(next(&engine, &elsewhere).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn two_uses_at_once_give_one_successor_and_then_nothing() {
+        let (engine, _) = engine().await;
+        let token = sign_in(&engine, "ada").await;
+        let (a, b) = tokio::join!(next(&engine, &token), next(&engine, &token));
+        assert!(a.is_some() != b.is_some());
+        assert!(next(&engine, &a.or(b).unwrap()).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn another_client_cannot_use_or_spoil_a_token() {
+        let (engine, _) = engine().await;
+        let token = sign_in(&engine, "ada").await;
+        assert!(engine.refresh("other", &token).await.is_err());
+        assert!(next(&engine, &token).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn lost_access_logout_and_age_each_end_a_family() {
+        let (engine, allowed) = engine().await;
+        let token = sign_in(&engine, "ada").await;
+        allowed.store(false, Ordering::SeqCst);
+        assert!(next(&engine, &token).await.is_none());
+        allowed.store(true, Ordering::SeqCst);
+        assert!(next(&engine, &token).await.is_none());
+
+        let ada = sign_in(&engine, "ada").await;
+        let eve = sign_in(&engine, "eve").await;
+        engine.revoke_refresh("ada");
+        assert!(next(&engine, &ada).await.is_none());
+        assert!(next(&engine, &eve).await.is_some());
+
+        let old = sign_in(&engine, "ada").await;
+        engine.refresh.as_ref().unwrap().expire_all();
+        assert!(next(&engine, &old).await.is_none());
     }
 }

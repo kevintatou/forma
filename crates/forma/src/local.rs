@@ -101,6 +101,7 @@ impl LoopbackRedirect {
 pub enum LocalScope {
     OpenId,
     Profile,
+    OfflineAccess,
 }
 
 impl LocalScope {
@@ -108,6 +109,7 @@ impl LocalScope {
         match self {
             Self::OpenId => "openid",
             Self::Profile => "profile",
+            Self::OfflineAccess => "offline_access",
         }
     }
 }
@@ -135,6 +137,15 @@ impl LocalClient {
     pub fn with_profile(mut self) -> Self {
         if !self.scopes.contains(&LocalScope::Profile) {
             self.scopes.push(LocalScope::Profile);
+        }
+        self
+    }
+
+    /// Explicitly let this client ask for refresh tokens.
+    #[must_use]
+    pub fn with_offline_access(mut self) -> Self {
+        if !self.scopes.contains(&LocalScope::OfflineAccess) {
+            self.scopes.push(LocalScope::OfflineAccess);
         }
         self
     }
