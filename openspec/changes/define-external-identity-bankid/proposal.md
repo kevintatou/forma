@@ -1,6 +1,6 @@
 # External identity providers and BankID
 
-**Status: approved by the owner from a summary, 2026-12-29 (specification only). Not implemented.**
+**Status: approved by the owner from a summary, 2026-12-29 (specification only). Implemented for the test environment, without account linking.**
 
 ## Why
 Beta needs a real external provider exercised in an authorized test environment.

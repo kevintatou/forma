@@ -2,6 +2,7 @@
 //!
 //! Needs Postgres on this machine: set `FORMA_POSTGRES_URL`.
 
+use forma_bankid::{BankId, Device, Profile, Progress};
 use forma_passkeys::{NotHandled, Passkeys, RecoveryStage, Session, Ticket};
 use forma_sessions::{Lifetimes, SessionSecret, Sessions};
 use std::{collections::HashMap, io::Read, sync::Arc};
@@ -31,6 +32,9 @@ struct App {
     passkeys: Passkeys,
     sessions: Arc<Sessions>,
     waiting: HashMap<String, Waiting>,
+    /// Present when `scripts/demo.sh` could fetch BankID's test certificate.
+    bankid: Option<BankId>,
+    orders: HashMap<String, forma_bankid::Ticket>,
 }
 
 struct Reply {
@@ -80,6 +84,75 @@ fn cookie(header: &str, name: &str) -> Option<String> {
         .map(|(_, value)| value.to_owned())
 }
 
+/// The browser session a BankID order belongs to.
+const BANKID_COOKIE: &str = "forma_demo_bankid";
+
+fn random_id() -> Option<String> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).ok()?;
+    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn bankid_start(app: &mut App, request: &Request) -> Reply {
+    let unavailable = || Reply::refused("BankID is unavailable.");
+    let (Some(bankid), Some(address), Some(id)) = (&app.bankid, request.remote_addr(), random_id())
+    else {
+        return unavailable();
+    };
+    let Ok(started) = bankid.start(id.as_bytes(), address.ip(), Device::Another, None) else {
+        return unavailable();
+    };
+    if app.orders.len() >= 1000 {
+        app.orders.clear();
+    }
+    app.orders.insert(id.clone(), started.ticket);
+    let mut reply = Reply::json("{}".into());
+    reply.cookies.push(format!(
+        "{BANKID_COOKIE}={id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=300"
+    ));
+    reply
+}
+
+/// Asked every second: the next QR code, or the result.
+fn bankid_poll(app: &mut App, id: Option<String>, previous: Option<&SessionSecret>) -> Reply {
+    let ended = || Reply::refused("BankID sign-in did not complete. Try again.");
+    let (Some(bankid), Some(id)) = (&app.bankid, id) else {
+        return ended();
+    };
+    let Some(ticket) = app.orders.get(&id) else {
+        return ended();
+    };
+    match bankid.collect(id.as_bytes(), ticket) {
+        Ok(Progress::Pending(hint)) => {
+            let qr = bankid
+                .qr_data(id.as_bytes(), ticket)
+                .ok()
+                .and_then(|data| qrcode::QrCode::new(data).ok())
+                .map(|code| {
+                    code.render::<qrcode::render::svg::Color>()
+                        .min_dimensions(240, 240)
+                        .build()
+                });
+            Reply::json(serde_json::json!({ "hint": hint, "qr": qr }).to_string())
+        }
+        Ok(Progress::Complete(identity)) => {
+            app.orders.remove(&id);
+            // A colon keeps these apart from passkey account names.
+            let subject = format!("bankid:{}", &identity.subject()[..16]);
+            let Ok(secret) = app.sessions.create(&subject, previous) else {
+                return Reply::refused("Unavailable.");
+            };
+            let mut reply = Reply::json(serde_json::json!({ "done": true }).to_string());
+            reply.cookies.push(secret.cookie());
+            reply
+        }
+        _ => {
+            app.orders.remove(&id);
+            ended()
+        }
+    }
+}
+
 fn page(app: &App, secret: Option<&SessionSecret>) -> Reply {
     let signed_in = secret.and_then(|s| app.sessions.subject(s).ok().map(|name| (name, s)));
     let content = match signed_in {
@@ -90,7 +163,14 @@ fn page(app: &App, secret: Option<&SessionSecret>) -> Reply {
              <button>Log out</button></form>",
             secret.csrf_token()
         ),
-        None => "<p><input id=\"name\" placeholder=\"your name\" autocomplete=\"username\"></p>\
+        None => {
+            let bankid = if app.bankid.is_some() {
+                "<p><button id=\"bankid\">Sign in with BankID (test)</button></p>\
+                 <div id=\"qr\"></div>"
+            } else {
+                ""
+            };
+            "<p><input id=\"name\" placeholder=\"your name\" autocomplete=\"username\"></p>\
              <button id=\"signup\">Sign up with a passkey</button> \
              <button id=\"login\">Log in</button>\
              <p>Lost your passkey? <input id=\"code\" placeholder=\"recovery code\" autocomplete=\"off\"> \
@@ -98,7 +178,9 @@ fn page(app: &App, secret: Option<&SessionSecret>) -> Reply {
              <p id=\"message\" role=\"status\"></p>\
              <pre id=\"codes\"></pre>\
              <script src=\"/page.js\"></script>"
-            .to_owned(),
+                .to_owned()
+                .replace("<p id=\"message\"", &format!("{bankid}<p id=\"message\""))
+        }
     };
     Reply::new(
         200,
@@ -253,6 +335,8 @@ fn handle(app: &mut App, request: &mut Request) -> Reply {
         "/signup/finish" => finish(app, &body, challenge, secret.as_ref(), Step::SignUp),
         "/login/finish" => finish(app, &body, challenge, secret.as_ref(), Step::LogIn),
         "/recover/finish" => finish(app, &body, challenge, secret.as_ref(), Step::Recover),
+        "/bankid/start" => bankid_start(app, request),
+        "/bankid/poll" => bankid_poll(app, cookie(&cookies, BANKID_COOKIE), secret.as_ref()),
         "/logout" => {
             let csrf = body.strip_prefix("csrf=").unwrap_or_default();
             let done = secret.is_some_and(|s| app.sessions.logout(&s, csrf).is_ok());
@@ -290,6 +374,23 @@ fn send(request: Request, reply: Reply) {
     let _ = request.respond(response);
 }
 
+fn bankid() -> Result<Option<BankId>, Box<dyn std::error::Error>> {
+    let Ok(certificate) = std::env::var("FORMA_BANKID_CERT") else {
+        return Ok(None);
+    };
+    let key = std::fs::read(std::env::var("FORMA_BANKID_KEY")?)?;
+    let secret: [u8; 32] = std::fs::read(std::env::var("FORMA_BANKID_SUBJECT_KEY")?)?
+        .try_into()
+        .map_err(|_| "the subject key must be 32 bytes")?;
+    Ok(Some(BankId::test(
+        Profile::Development,
+        "forma-demo",
+        secret,
+        &std::fs::read(certificate)?,
+        &key,
+    )?))
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database = std::env::var("FORMA_POSTGRES_URL")
         .map_err(|_| "set FORMA_POSTGRES_URL to a Postgres on this machine")?;
@@ -307,7 +408,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         Ok(())
     });
+    let bankid = bankid()?;
     let mut app = App {
+        bankid,
+        orders: HashMap::new(),
         passkeys,
         sessions,
         waiting: HashMap::new(),

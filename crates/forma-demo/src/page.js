@@ -40,7 +40,18 @@ async function logIn() {
   location.reload();
 }
 
-for (const [id, action] of [["signup", signUp], ["login", logIn], ["recover", recover]]) {
+async function bankId() {
+  await post("/bankid/start", {});
+  say("Scan with the BankID app.");
+  for (;;) {
+    const { done, qr } = await post("/bankid/poll", {});
+    if (done) return location.reload();
+    if (qr) document.getElementById("qr").innerHTML = qr;
+    await new Promise((next) => setTimeout(next, 1000));
+  }
+}
+
+for (const [id, action] of [["signup", signUp], ["login", logIn], ["recover", recover], ["bankid", bankId]]) {
   document.getElementById(id)?.addEventListener("click", () =>
     action().catch((error) => say(error.message || "That did not work."))
   );
