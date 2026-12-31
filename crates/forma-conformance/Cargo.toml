@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 forma = { version = "0.1.0", path = "../forma" }
-sha2 = "0.10"
+sha2 = "0.11"
 base64 = "0.22"
 
 [lints]
