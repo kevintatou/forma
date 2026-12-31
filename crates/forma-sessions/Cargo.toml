@@ -9,7 +9,7 @@ description = "Optional server-side sessions and logout for Forma applications (
 publish = false
 
 [dependencies]
-getrandom = "0.3"
+getrandom = "0.4"
 postgres = { version = "0.19", default-features = false }
 sha2 = "0.10"
 
