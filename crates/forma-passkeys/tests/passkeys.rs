@@ -170,7 +170,7 @@ fn an_invitation_works_once_and_expires() {
             .is_err()
     );
     let late = passkeys.invite("ada").unwrap();
-    *offset.lock().unwrap() = Duration::from_secs(301);
+    *offset.lock().unwrap() = Duration::from_secs(24 * 60 * 60 + 1);
     assert!(
         passkeys
             .start_invited_registration(session("a"), late)
@@ -393,4 +393,34 @@ fn signing_up_can_never_add_to_an_existing_account() {
     ];
     assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
     assert!(passkeys.start_signup(session("c"), "ada").is_err());
+}
+
+#[test]
+fn an_invitation_lasts_a_day_and_only_the_newest_works() {
+    let (passkeys, offset) = service();
+    let old = passkeys.invite("ada").unwrap();
+    let new = passkeys.invite("ada").unwrap();
+    assert!(
+        passkeys
+            .start_invited_registration(session("a"), old)
+            .is_err()
+    );
+    *offset.lock().unwrap() = Duration::from_secs(23 * 60 * 60);
+    assert!(
+        passkeys
+            .start_invited_registration(session("a"), new)
+            .is_ok()
+    );
+}
+
+#[test]
+fn an_invitation_survives_a_restart() {
+    let path = file("invite");
+    let invitation = open(&path).invite("ada").unwrap();
+    assert!(
+        open(&path)
+            .start_invited_registration(session("a"), invitation)
+            .is_ok()
+    );
+    std::fs::remove_file(path).unwrap();
 }
